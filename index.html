@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Мои клиенты</title>
+  <meta name="description" content="Учёт клиентов и записей салона. Работает без интернета, данные хранятся только на телефоне.">
+
+  <!-- Приложение на экране «Домой» (iOS и Android) -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Мои клиенты">
+  <meta name="application-name" content="Мои клиенты">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#f6f4fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16141c" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" sizes="180x180">
+  <link rel="icon" href="./icons/icon-512.png" type="image/png" sizes="512x512">
+  <!-- Иконка для Android (вписывается в круг/скругление); основная ссылка на неё — в manifest.webmanifest -->
+  <link rel="prefetch" href="./icons/icon-maskable-512.png">
+
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <div id="biz-name" class="biz-name">Мои клиенты</div>
+      <h1 id="page-title" class="page-title">Записи</h1>
+    </div>
+  </header>
+
+  <div id="banners" class="banners" hidden></div>
+
+  <main id="view" class="main">
+    <div class="loading">Загрузка…</div>
+  </main>
+
+  <nav id="tabbar" class="tabbar" aria-label="Разделы"></nav>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <noscript><p class="noscript">Для работы приложения включите JavaScript.</p></noscript>
+
+  <!-- Обычные скрипты (не модули), порядок важен. Так приложение открывается и с диска (file://). -->
+  <script defer src="./js/config.js"></script>
+  <script defer src="./js/utils.js"></script>
+  <script defer src="./js/ui.js"></script>
+  <script defer src="./js/db.js"></script>
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/messaging.js"></script>
+  <script defer src="./js/charts.js"></script>
+  <script defer src="./js/backup.js"></script>
+  <script defer src="./js/demo.js"></script>
+  <script defer src="./js/views/appointments.js"></script>
+  <script defer src="./js/views/clients.js"></script>
+  <script defer src="./js/views/analytics.js"></script>
+  <script defer src="./js/views/settings.js"></script>
+  <script defer src="./js/main.js"></script>
+</body>
+</html>

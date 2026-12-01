@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Генератор иконок — Мои клиенты</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f6f4fb; --card: #fff; --text: #1d1b24; --muted: #6b6778; --accent: #7c3aed; --border: #e3dfec; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #16141c; --card: #221f2a; --text: #f1eff6; --muted: #a9a4b8; --accent: #a78bfa; --border: #3a3546; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 16px 40px; background: var(--bg); color: var(--text); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    p { margin: 6px 0; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin: 16px 0; }
+    .item { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; text-align: center; }
+    .item canvas { width: 120px; height: 120px; display: block; margin: 0 auto 8px; background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 8px; }
+    .name { font-weight: 700; font-size: 14px; word-break: break-all; }
+    a.btn, button.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; margin-top: 8px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+    label { display: inline-flex; gap: 8px; align-items: center; margin: 4px 12px 4px 0; }
+    input[type="color"] { width: 44px; height: 44px; border: 0; background: none; padding: 0; }
+    ol li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Генератор иконок «Мои клиенты»</h1>
+  <p class="muted">Рисует иконку приложения и сохраняет PNG-файлы с правильными названиями. Всё работает прямо в браузере, без интернета.</p>
+
+  <div>
+    <label>Верх фона <input type="color" id="c1" value="#8b5cf6"></label>
+    <label>Низ фона <input type="color" id="c2" value="#d946ef"></label>
+    <label>Полоса и галочка <input type="color" id="c3" value="#5b21b6"></label>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <button class="btn" id="all" type="button">Скачать все 4 файла</button>
+
+  <h2>Что делать с файлами</h2>
+  <ol>
+    <li>Скачайте все четыре файла (лучше на компьютере).</li>
+    <li>Названия должны остаться точно такими: <b>apple-touch-icon.png</b>, <b>icon-192.png</b>, <b>icon-512.png</b>, <b>icon-maskable-512.png</b>.</li>
+    <li>Загрузите их в папку <b>icons</b> вашего репозитория на GitHub (заменив старые, если они есть).</li>
+    <li>Увеличьте VERSION в файле <b>sw.js</b>, чтобы телефоны получили новые иконки.</li>
+  </ol>
+</main>
+
+<script>
+  'use strict';
+  // Описание файлов: размер, «на весь квадрат» или со скруглёнными углами, масштаб рисунка
+  const ICONS = [
+    { name: 'apple-touch-icon.png', size: 180, fullBleed: true, scale: 1 },   // iPhone сам скругляет углы
+    { name: 'icon-192.png', size: 192, fullBleed: false, scale: 1 },
+    { name: 'icon-512.png', size: 512, fullBleed: false, scale: 1 },
+    { name: 'icon-maskable-512.png', size: 512, fullBleed: true, scale: 0.8 }, // Android: рисунок в «безопасной зоне»
+  ];
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // Рисунок задан в долях от размера (0..1) — так он одинаковый в любом размере и совпадает с icon.svg
+  function draw(canvas, spec) {
+    const S = spec.size;
+    canvas.width = S;
+    canvas.height = S;
+    const ctx = canvas.getContext('2d');
+    const c1 = document.getElementById('c1').value;
+    const c2 = document.getElementById('c2').value;
+    const c3 = document.getElementById('c3').value;
+    ctx.clearRect(0, 0, S, S);
+
+    const g = ctx.createLinearGradient(0, 0, 0, S);
+    g.addColorStop(0, c1);
+    g.addColorStop(1, c2);
+    ctx.fillStyle = g;
+    if (spec.fullBleed) ctx.fillRect(0, 0, S, S);
+    else { roundRect(ctx, 0, 0, S, S, S * 0.2); ctx.fill(); }
+
+    // Масштабируем рисунок относительно центра
+    ctx.save();
+    ctx.translate(S / 2, S / 2);
+    ctx.scale(spec.scale, spec.scale);
+    ctx.translate(-S / 2, -S / 2);
+    const u = (v) => v * S;
+
+    // Листок календаря
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, u(0.22), u(0.27), u(0.56), u(0.52), u(0.07));
+    ctx.fill();
+    // Верхняя полоса (обрезана по скруглению листка)
+    ctx.save();
+    roundRect(ctx, u(0.22), u(0.27), u(0.56), u(0.52), u(0.07));
+    ctx.clip();
+    ctx.fillStyle = c3;
+    ctx.fillRect(u(0.22), u(0.27), u(0.56), u(0.14));
+    ctx.restore();
+    // Кольца
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, u(0.3275), u(0.20), u(0.055), u(0.13), u(0.0275)); ctx.fill();
+    roundRect(ctx, u(0.6175), u(0.20), u(0.055), u(0.13), u(0.0275)); ctx.fill();
+    // Галочка
+    ctx.strokeStyle = c3 === '#5b21b6' ? '#7c3aed' : c3;
+    ctx.lineWidth = u(0.065);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(u(0.37), u(0.60));
+    ctx.lineTo(u(0.47), u(0.69));
+    ctx.lineTo(u(0.64), u(0.51));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function download(canvas, name) {
+    canvas.toBlob((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }, 'image/png');
+  }
+
+  const grid = document.getElementById('grid');
+  const canvases = ICONS.map((spec) => {
+    const item = document.createElement('div');
+    item.className = 'item';
+    const canvas = document.createElement('canvas');
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = `${spec.name} (${spec.size}×${spec.size})`;
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.type = 'button';
+    btn.textContent = 'Скачать';
+    btn.addEventListener('click', () => download(canvas, spec.name));
+    item.append(canvas, name, btn);
+    grid.appendChild(item);
+    return { canvas, spec };
+  });
+
+  function redraw() { canvases.forEach(({ canvas, spec }) => draw(canvas, spec)); }
+  ['c1', 'c2', 'c3'].forEach((id) => document.getElementById(id).addEventListener('input', redraw));
+  redraw();
+
+  document.getElementById('all').addEventListener('click', async () => {
+    for (const { canvas, spec } of canvases) {
+      download(canvas, spec.name);
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  });
+</script>
+</body>
+</html>
