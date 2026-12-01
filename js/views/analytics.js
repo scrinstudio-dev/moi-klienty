@@ -259,7 +259,7 @@
               <span class="muted small">не был(а) ${st.daysSince} ${U.plural(st.daysSince, ['день', 'дня', 'дней'])} · ${st.visits} ${U.plural(st.visits, ['визит', 'визита', 'визитов'])}</span>
             </button>
             ${c.phone ? `<a class="btn btn-sm btn-icon-only" href="${esc(M.telLink(c.phone))}" aria-label="Позвонить">${M.ICONS.call}</a>` : ''}
-            ${c.phone || c.instagram ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${esc(c.id)}">${M.ICONS.write}<span>Написать</span></button>` : ''}
+            ${M.hasContact(c) ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${esc(c.id)}">${M.ICONS.write}<span>Написать</span></button>` : ''}
           </div>`).join('')}</div>
           ${lost.length > 50 ? `<p class="muted small">Показаны первые 50.</p>` : ''}` : C.empty('Таких клиентов нет — отлично!')}
       </section>
@@ -273,7 +273,7 @@
               <b>${esc(c.name)}</b>
               <span class="muted small">${esc(U.fmtDate(next))} · ${inDays === 0 ? 'сегодня!' : inDays === 1 ? 'завтра' : `через ${inDays} ${U.plural(inDays, ['день', 'дня', 'дней'])}`}${age > 0 && age < 120 ? ` · исполнится ${age}` : ''}</span>
             </button>
-            ${c.phone || c.instagram ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${esc(c.id)}">${M.ICONS.write}<span>Написать</span></button>` : ''}
+            ${M.hasContact(c) ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${esc(c.id)}">${M.ICONS.write}<span>Написать</span></button>` : ''}
           </div>`).join('')}</div>` : C.empty('В ближайший месяц дней рождения нет')}
       </section>`;
 

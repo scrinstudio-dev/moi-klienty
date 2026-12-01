@@ -4,27 +4,92 @@
  */
 (function (MK) {
   'use strict';
-  const { esc } = MK.utils;
+  const U = MK.utils;
+  const { esc } = U;
 
   // ---------- Тосты ----------
-  function toast(message, type = 'info', duration) {
+  /*
+   * toast(message, type, duration, { action: { label, onClick } })
+   * Кнопка действия вызывает onClick синхронно прямо в нажатии — это важно для iPhone
+   * (буфер обмена, открытие файла календаря, «Поделиться»).
+   */
+  function toast(message, type = 'info', duration, opts) {
     const root = document.getElementById('toast-root');
     if (!root) return;
     const el = document.createElement('div');
     el.className = `toast toast-${type}`;
     el.setAttribute('role', type === 'error' ? 'alert' : 'status');
-    el.textContent = message;
+    const action = opts && opts.action;
+    if (action) {
+      el.classList.add('toast-with-action');
+      const text = document.createElement('span');
+      text.className = 'toast-text';
+      text.textContent = message;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action';
+      btn.textContent = action.label;
+      el.append(text, btn);
+    } else {
+      el.textContent = message;
+    }
     root.appendChild(el);
     // Не копим больше трёх сообщений
     while (root.children.length > 3) root.firstElementChild.remove();
     requestAnimationFrame(() => el.classList.add('show'));
-    const ms = duration || (type === 'error' ? 5000 : 3000);
+    const ms = duration || (action ? 8000 : type === 'error' ? 5000 : 3000);
     const hide = () => {
       el.classList.remove('show');
       setTimeout(() => el.remove(), 300);
     };
     const timer = setTimeout(hide, ms);
-    el.addEventListener('click', () => { clearTimeout(timer); hide(); });
+    el.addEventListener('click', (e) => {
+      clearTimeout(timer);
+      hide();
+      if (action && e.target.closest('.toast-action')) {
+        try { action.onClick(); } catch (err) { MK.reportError(err); }
+      }
+    });
+  }
+
+  // ---------- Поле ника Instagram / Telegram ----------
+  /*
+   * При вставке ссылки в поле сразу оставляет в нём только ник (на input / paste / blur).
+   * kind: 'instagram' | 'telegram'; warnEl — блок для мягких предупреждений (не мешают сохранению).
+   * onUpdate(value) — вызывается после каждой проверки (чтобы форма знала новое значение поля).
+   */
+  function bindNickInput(input, kind, warnEl, onUpdate) {
+    const parse = kind === 'telegram' ? U.parseTelegram : U.parseInstagram;
+    const showWarn = (text) => {
+      if (!warnEl) return;
+      warnEl.textContent = text || '';
+      warnEl.hidden = !text;
+    };
+    const apply = (final) => {
+      applyInner(final);
+      if (onUpdate) onUpdate(input.value);
+    };
+    const applyInner = (final) => {
+      const raw = input.value;
+      if (!raw.trim()) { showWarn(''); return; }
+      const r = parse(raw);
+      if (r.warn === 'post') { showWarn('Это ссылка на публикацию, а не на профиль. Откройте профиль клиента и скопируйте ссылку на него — или введите ник.'); return; }
+      if (r.warn === 'service') { showWarn('Эта ссылка Instagram не ведёт на профиль клиента — введите ник.'); return; }
+      if (r.warn === 'invite') { showWarn('Это ссылка-приглашение, а не ник пользователя Telegram. Введите ник клиента (например, @nick).'); return; }
+      // Во время набора меняем значение, только если ник найден через хост ссылки (instagram.com, t.me и т. п.)
+      // или ввод начинается с «@». Обычный набор («https:/…») не трогаем; полная нормализация — при вставке и уходе из поля
+      const viaHost = /(?:^|[/.@])(?:instagram\.com|instagr\.am|ig\.me|t\.me|telegram\.me|telegram\.dog)|^(?:tg|instagram):\/\//i.test(raw.trim());
+      if (r.nick && r.nick !== raw && (final || viaHost || raw.trim().startsWith('@'))) {
+        input.value = r.nick;
+      }
+      if (!final) { showWarn(''); return; }
+      const chk = U.checkNick(kind, input.value);
+      showWarn(chk.error || chk.notice || '');
+    };
+    input.addEventListener('input', () => apply(false));
+    // После вставки значение появляется в поле не сразу — ждём один такт
+    input.addEventListener('paste', () => setTimeout(() => apply(true), 0));
+    input.addEventListener('blur', () => apply(true));
   }
 
   // ---------- Модальные окна ----------
@@ -207,5 +272,5 @@
     }
   };
 
-  MK.ui = { toast, openModal, confirmDialog, choose, friendlyError, topModal };
+  MK.ui = { toast, bindNickInput, openModal, confirmDialog, choose, friendlyError, topModal };
 })(window.MK = window.MK || {});

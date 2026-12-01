@@ -189,11 +189,12 @@
     const q = U.lc(query).trim();
     if (!q) return [...state.clients];
     const qDigits = q.replace(/\D/g, '');
-    const qIg = q.replace(/^@/, '');
+    const qNick = q.replace(/^@/, '');
     return state.clients.filter((c) => {
       if (U.lc(c.name).includes(q)) return true;
       if (qDigits.length >= 3 && U.phoneDigits(c.phone).includes(qDigits)) return true;
-      if (c.instagram && qIg && c.instagram.includes(qIg)) return true;
+      if (c.instagram && qNick && c.instagram.includes(qNick)) return true;
+      if (c.telegram && qNick && c.telegram.includes(qNick)) return true;
       return false;
     });
   }
@@ -204,14 +205,56 @@
       .slice(0, limit);
   }
 
-  // Поиск дубликатов по телефону и по нику Instagram
-  function findDuplicates({ phone, instagram, excludeId }) {
+  // Поиск дубликатов по телефону и по никам Instagram и Telegram
+  function findDuplicates({ phone, instagram, telegram, excludeId }) {
     const p = U.normalizePhone(phone);
     const ig = U.normalizeInstagram(instagram);
-    if (!p && !ig) return [];
+    const tg = U.normalizeTelegram(telegram);
+    if (!p && !ig && !tg) return [];
     return state.clients.filter((c) => c.id !== excludeId && (
-      (p && c.phone && c.phone === p) || (ig && c.instagram && c.instagram === ig)
+      (p && c.phone && c.phone === p) ||
+      (ig && c.instagram && c.instagram === ig) ||
+      (tg && c.telegram && c.telegram === tg)
     ));
+  }
+
+  // ---------- Рабочее время и напоминания ----------
+  // Если пользователь не менял часы в Настройках (в settings их нет) — берём из DEFAULTS
+  function workHours() {
+    const D = MK.DEFAULTS;
+    const st = state.settings || {};
+    const ok = (t) => typeof t === 'string' && /^\d{2}:\d{2}$/.test(t);
+    const start = ok(st.workDayStart) ? st.workDayStart : D.workDayStart;
+    const end = ok(st.workDayEnd) ? st.workDayEnd : D.workDayEnd;
+    if (U.timeToMin(end) <= U.timeToMin(start)) return { start: D.workDayStart, end: D.workDayEnd };
+    return { start, end };
+  }
+
+  // За сколько дней вперёд напоминать клиентам: 0 — только сегодня, 1 — сегодня и завтра, …
+  function remindDays() {
+    const v = Number(state.settings && state.settings.remindDaysAhead);
+    return [0, 1, 2, 3].includes(v) ? v : MK.DEFAULTS.remindDaysAhead;
+  }
+
+  /*
+   * Задачи «уведомить клиентов»: запланированные записи на сегодня (ещё не начавшиеся)
+   * и на следующие remindDays() дней, по которым клиент ещё не уведомлён.
+   * Возвращает { tasks, upcoming } — upcoming: все запланированные записи этого окна.
+   */
+  function notifyTasks() {
+    const today = U.todayYMD();
+    const now = U.nowMinutes();
+    const upcoming = [];
+    for (let d = 0; d <= remindDays(); d++) {
+      const date = U.addDays(today, d);
+      appointmentsOn(date).forEach((a) => {
+        if (a.status !== 'scheduled') return;
+        if (a.demo === true) return; // демо-записи в задачи «уведомить» не попадают
+        if (d === 0 && U.timeToMin(a.time) < now) return;
+        upcoming.push(a);
+      });
+    }
+    return { tasks: upcoming.filter((a) => !a.notifiedAt), upcoming };
   }
 
   // ---------- Пересечения по времени ----------
@@ -232,10 +275,10 @@
 
   // Свободные окошки дня с шагом slotStepMin в пределах рабочего дня
   function freeSlots(date, durationMin, masterId, excludeId) {
-    const D = MK.DEFAULTS;
-    const step = D.slotStepMin || 30;
-    const dayStart = U.timeToMin(D.workDayStart);
-    const dayEnd = U.timeToMin(D.workDayEnd);
+    const step = MK.DEFAULTS.slotStepMin || 30;
+    const wh = workHours();
+    const dayStart = U.timeToMin(wh.start);
+    const dayEnd = U.timeToMin(wh.end);
     const dur = Number(durationMin) || step;
     const res = [];
     for (let m = dayStart; m + dur <= dayEnd; m += step) {
@@ -256,7 +299,7 @@
       const step = MK.DEFAULTS.slotStepMin || 30;
       return U.minToTime(Math.min(Math.ceil(now / step) * step, 23 * 60 + 30));
     }
-    return slots[0] || MK.DEFAULTS.workDayStart;
+    return slots[0] || workHours().start;
   }
 
   // ---------- Изменения (каждое — сразу в IndexedDB) ----------
@@ -275,6 +318,7 @@
       name: String(data.name ?? existing?.name ?? '').trim(),
       phone: U.normalizePhone(data.phone ?? existing?.phone ?? ''),
       instagram: U.normalizeInstagram(data.instagram ?? existing?.instagram ?? ''),
+      telegram: U.normalizeTelegram(data.telegram ?? existing?.telegram ?? ''),
       birthday: data.birthday ?? existing?.birthday ?? '',
       notes: String(data.notes ?? existing?.notes ?? ''),
       createdAt: existing?.createdAt || now,
@@ -298,6 +342,12 @@
   async function saveAppointment(data) {
     const now = U.nowISO();
     const existing = data.id ? getAppointment(data.id) : null;
+    // Перенос записи (изменилась дата или время): отметка «Уведомлён» относилась к старому времени,
+    // поэтому сбрасываем её, если вызвавший не передал notifiedAt явно (форма передаёт то, что выбрал пользователь).
+    // Если передан тот же notifiedAt, что был сохранён, — это не явный выбор, тоже сбрасываем.
+    const moved = !!existing && ((data.date !== undefined && data.date !== existing.date) ||
+      (data.time !== undefined && data.time !== existing.time));
+    const explicitNotified = data.notifiedAt !== undefined && !(moved && data.notifiedAt === (existing.notifiedAt || null));
     const a = {
       ...(existing || {}),
       ...data,
@@ -307,6 +357,8 @@
       status: data.status || existing?.status || 'scheduled',
       masterId: data.masterId ?? existing?.masterId ?? null,
       notes: String(data.notes ?? existing?.notes ?? ''),
+      // Когда клиента уведомили о записи (ISO-строка) или null — не зависит от статуса записи
+      notifiedAt: (explicitNotified ? data.notifiedAt : (moved ? null : existing?.notifiedAt)) || null,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -320,6 +372,14 @@
     const a = getAppointment(id);
     if (!a) return null;
     return saveAppointment({ ...a, status });
+  }
+
+  // Отметить / снять отметку «Клиент уведомлён»
+  async function setNotified(id, on) {
+    const a = getAppointment(id);
+    if (!a) return null;
+    if (!!a.notifiedAt === !!on) return a;
+    return saveAppointment({ ...a, notifiedAt: on ? U.nowISO() : null });
   }
 
   async function deleteAppointment(id) {
@@ -376,7 +436,7 @@
     return s;
   }
 
-  // ---------- Массовые операции (копии, демо) ----------
+  // ---------- Массовые операции (копии, импорт) ----------
   async function replaceAllData(data) {
     await db.replaceAll(data);
     await load();
@@ -423,22 +483,23 @@
     emit();
   }
 
-  async function clearDemo() {
-    const demoClientIds = new Set(state.clients.filter((c) => c.demo).map((c) => c.id));
-    const apptIds = state.appointments.filter((a) => a.demo || demoClientIds.has(a.clientId)).map((a) => a.id);
-    await db.removeMany('appointments', apptIds);
-    await db.removeMany('clients', [...demoClientIds]);
-    state.appointments = state.appointments.filter((a) => !apptIds.includes(a.id));
-    state.clients = state.clients.filter((c) => !demoClientIds.has(c.id));
-    emit();
-    return { clients: demoClientIds.size, appointments: apptIds.length };
-  }
-
-  function demoCount() {
+  // ---------- Демо-данные из версии 1.0.0 (объекты с demo === true) ----------
+  function demoCounts() {
     return {
-      clients: state.clients.filter((c) => c.demo).length,
-      appointments: state.appointments.filter((a) => a.demo).length,
+      clients: state.clients.filter((c) => c.demo === true).length,
+      appointments: state.appointments.filter((a) => a.demo === true).length,
     };
+  }
+  // Удаляются только объекты с demo === true; настоящие клиенты и записи не трогаем
+  async function deleteDemo() {
+    const cIds = state.clients.filter((c) => c.demo === true).map((c) => c.id);
+    const aIds = state.appointments.filter((a) => a.demo === true).map((a) => a.id);
+    await db.removeMany('appointments', aIds);
+    await db.removeMany('clients', cIds);
+    state.appointments = state.appointments.filter((a) => a.demo !== true);
+    state.clients = state.clients.filter((c) => c.demo !== true);
+    emit();
+    return { clients: cIds.length, appointments: aIds.length };
   }
 
   async function clearAll() {
@@ -459,10 +520,11 @@
     appointmentsOn, appointmentsOfClient, clientStats,
     activeServices, allServices, activeMasters, allMasters, hasMultipleMasters,
     isEmpty, searchClients, recentClients, findDuplicates,
-    findOverlaps, freeSlots, nextFreeSlot,
-    saveClient, deleteClient, saveAppointment, setStatus, deleteAppointment,
+    demoCounts, deleteDemo,
+    findOverlaps, freeSlots, nextFreeSlot, workHours, remindDays, notifyTasks,
+    saveClient, deleteClient, saveAppointment, setStatus, setNotified, deleteAppointment,
     saveService, saveMaster, saveSettings,
-    replaceAllData, mergeData, addBulk, clearDemo, demoCount, clearAll,
+    replaceAllData, mergeData, addBulk, clearAll,
     get settings() { return state.settings; },
   };
 })(window.MK = window.MK || {});

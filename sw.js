@@ -7,7 +7,7 @@
  *
  * Данные клиентов здесь не хранятся и никуда не отправляются — только файлы программы.
  */
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE_PREFIX = 'moi-klienty-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 
@@ -23,9 +23,9 @@ const CORE_ASSETS = [
   './js/db.js',
   './js/store.js',
   './js/messaging.js',
+  './js/calendar.js',
   './js/charts.js',
   './js/backup.js',
-  './js/demo.js',
   './js/views/appointments.js',
   './js/views/clients.js',
   './js/views/analytics.js',

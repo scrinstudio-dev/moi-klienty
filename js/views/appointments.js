@@ -8,22 +8,28 @@
   const M = MK.messaging;
   const { esc } = U;
 
-  const IG_ERROR = 'Ник Instagram может содержать только латинские буквы, цифры, точку и подчёркивание.';
-
-  // Состояние экрана: выбранный день и режим «День / Неделя»
-  const view = { date: U.todayYMD(), mode: 'day' };
+  // Состояние экрана: выбранный день и режим «День / Неделя»; свёрнут ли блок задач
+  const view = { date: U.todayYMD(), mode: 'day', tasksCollapsed: false };
   try {
     const m = sessionStorage.getItem('mk.apptMode');
     if (m === 'day' || m === 'week') view.mode = m;
+    view.tasksCollapsed = sessionStorage.getItem('mk.tasksCollapsed') === '1';
   } catch (e) { /* хранилище сеанса недоступно — не страшно */ }
 
-  function contactLine(c) {
-    if (!c) return '';
-    return [U.formatPhone(c.phone), c.instagram ? '@' + c.instagram : ''].filter(Boolean).join(' · ') || 'нет контактов';
-  }
+  const contactLine = M.contactLine;
 
   function statusBadge(st) {
     return `<span class="badge badge-${esc(st)}">${esc(S.STATUS[st] || st)}</span>`;
+  }
+
+  // Отметку «уведомлён» показываем у запланированных записей (и у остальных — если клиента уже уведомили)
+  function showsNotify(a) {
+    return a.status === 'scheduled' || !!a.notifiedAt;
+  }
+  function notifyPill(a) {
+    const on = !!a.notifiedAt;
+    const title = on ? `Уведомлён ${U.fmtDateTime(a.notifiedAt)}. Нажмите, чтобы снять отметку` : 'Нажмите, когда сообщите клиенту о записи';
+    return `<button type="button" class="notify-pill ${on ? 'is-on' : 'is-off'}" data-act="notify" data-id="${esc(a.id)}" aria-pressed="${on}" title="${esc(title)}">${on ? '✓ Уведомлён' : '🔔 Не уведомлён'}</button>`;
   }
 
   // ---------- Карточка записи ----------
@@ -44,10 +50,20 @@
         : `<button type="button" class="btn btn-sm" data-act="status" data-status="scheduled" data-id="${id}">↺ Вернуть в «Запланирована»</button>`;
       const contactBtns = c
         ? (c.phone ? `<a class="btn btn-sm btn-icon-text" href="${esc(M.telLink(c.phone))}">${M.ICONS.call}<span>Позвонить</span></a>` : '') +
-          (c.phone || c.instagram ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${id}">${M.ICONS.write}<span>Написать</span></button>` : '')
+          (M.hasContact(c) ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${id}">${M.ICONS.write}<span>Написать</span></button>` : '')
         : '';
-      actions = `<div class="appt-actions">${statusBtns}${contactBtns}</div>`;
+      actions = `
+        <div class="appt-notify-row">
+          ${showsNotify(a) ? notifyPill(a) : '<span></span>'}
+          <button type="button" class="btn btn-sm btn-more" data-act="menu" data-id="${id}" aria-label="Действия с записью">⋯</button>
+        </div>
+        <div class="appt-actions">${statusBtns}${contactBtns}</div>`;
     }
+    const compactNotify = compact && a.status === 'scheduled'
+      ? (a.notifiedAt
+        ? '<span class="notify-mini is-on" title="Уведомлён">✓🔔</span>'
+        : '<span class="notify-mini is-off" title="Не уведомлён">🔔</span>')
+      : '';
 
     return `
       <article class="appt appt-${esc(a.status)}${compact ? ' appt-compact' : ''}">
@@ -61,10 +77,83 @@
           <div class="appt-side">
             <div class="appt-price">${esc(U.money(a.price))}</div>
             ${statusBadge(a.status)}
+            ${compactNotify}
           </div>
         </button>
         ${actions}
       </article>`;
+  }
+
+  // ---------- Задачи «уведомить клиентов» ----------
+  function whenLabel(a) {
+    const diff = U.daysBetween(U.todayYMD(), a.date);
+    const day = diff === 0 ? 'Сегодня' : diff === 1 ? 'Завтра' : `${U.WD_SHORT[U.weekdayIdx(a.date)]}, ${U.fmtDate(a.date)}`;
+    return `${day}, ${a.time}`;
+  }
+
+  function taskHTML(a) {
+    const c = S.getClient(a.clientId);
+    const s = S.getService(a.serviceId);
+    const m = a.masterId && S.hasMultipleMasters() ? S.getMaster(a.masterId) : null;
+    const id = esc(a.id);
+    const sub = [s ? s.name : 'Услуга удалена', m ? m.name : ''].filter(Boolean).join(' · ');
+    return `
+      <div class="task">
+        <div class="task-head">
+          <div class="task-when">${esc(whenLabel(a))}</div>
+          <button type="button" class="task-client link-like" data-act="task-client" data-id="${esc(a.clientId)}">
+            <b>${esc(c ? c.name : 'Клиент удалён')}</b>
+            <span class="muted small">${esc(sub)}</span>
+          </button>
+        </div>
+        ${c ? M.contactButtonsHTML(c, M.messageFor(c, a), { notifyId: a.id }) : ''}
+        <div class="task-foot">
+          <button type="button" class="btn btn-secondary btn-icon-text" data-act="calendar" data-id="${id}">${M.ICONS.cal}<span>В календарь</span></button>
+          <button type="button" class="btn btn-done btn-task-done" data-act="task-done" data-id="${id}">Уведомлён ✓</button>
+        </div>
+      </div>`;
+  }
+
+  function tasksHTML() {
+    const { tasks, upcoming } = S.notifyTasks();
+    if (!upcoming.length) return ''; // на эти дни записей нет — блок не нужен
+    if (!tasks.length) {
+      return '<div class="tasks tasks-ok" role="status">Все клиенты уведомлены ✓</div>';
+    }
+    const days = S.remindDays();
+    const range = days === 0 ? 'на сегодня' : days === 1 ? 'на сегодня и завтра' : `на ${days + 1} ${U.plural(days + 1, ['день', 'дня', 'дней'])}`;
+    const open = !view.tasksCollapsed;
+    return `
+      <section class="tasks${open ? '' : ' is-collapsed'}" aria-label="Задачи: уведомить клиентов">
+        <button type="button" class="tasks-head" data-act="tasks-toggle" aria-expanded="${open}">
+          <span class="tasks-title">🔔 Уведомить клиентов <span class="muted small">${esc(range)}</span></span>
+          <span class="tasks-count">${tasks.length}</span>
+          <span class="tasks-chev" aria-hidden="true">${open ? '▴' : '▾'}</span>
+        </button>
+        ${open ? `<div class="tasks-list">${tasks.map(taskHTML).join('')}</div>` : ''}
+      </section>`;
+  }
+
+  // Меню «⋯» у записи. Действия вызываются синхронно в нажатии — так iPhone откроет календарь.
+  function openApptMenu(a) {
+    const c = S.getClient(a.clientId);
+    const actions = [
+      { label: '📅 ' + MK.calendar.buttonLabel(), cls: 'primary', onClick: () => { MK.calendar.addToCalendar(a); } },
+      {
+        label: a.notifiedAt ? 'Снять отметку «Уведомлён»' : '✓ Отметить: клиент уведомлён',
+        cls: 'secondary',
+        onClick: () => { S.setNotified(a.id, !a.notifiedAt).catch(MK.reportError); },
+      },
+    ];
+    if (c && M.hasContact(c)) actions.push({ label: 'Написать клиенту', cls: 'secondary', onClick: () => { setTimeout(() => M.openWriteSheet(c, a), 0); } });
+    actions.push({ label: 'Изменить запись', cls: 'secondary', onClick: () => { setTimeout(() => openAppointmentForm({ appt: a }), 0); } });
+    actions.push({ label: 'Закрыть', cls: 'ghost' });
+    MK.ui.openModal({
+      title: `${U.fmtDate(a.date)}, ${a.time} — ${c ? c.name : 'клиент'}`,
+      className: 'modal-small modal-choice',
+      dismissible: true,
+      actions,
+    });
   }
 
   function summaryHTML(list) {
@@ -120,6 +209,7 @@
     }
 
     root.innerHTML = `
+      ${tasksHTML()}
       <section class="toolbar">
         <div class="date-nav">
           <button type="button" class="icon-btn" data-act="prev" aria-label="${isWeek ? 'Предыдущая неделя' : 'Предыдущий день'}">
@@ -185,6 +275,38 @@
           if (a) M.openWriteSheet(S.getClient(a.clientId), a);
           break;
         }
+        case 'notify': {
+          const a = S.getAppointment(id);
+          if (!a) break;
+          b.disabled = true;
+          S.setNotified(id, !a.notifiedAt).then(() => {
+            MK.ui.toast(a.notifiedAt ? 'Отметка «Уведомлён» снята' : 'Отмечено: клиент уведомлён', 'success', 2000);
+          }).catch(MK.reportError);
+          break;
+        }
+        case 'menu': {
+          const a = S.getAppointment(id);
+          if (a) openApptMenu(a);
+          break;
+        }
+        case 'calendar': {
+          // Синхронно в нажатии — иначе iPhone не покажет окно календаря
+          const a = S.getAppointment(id);
+          if (a) MK.calendar.addToCalendar(a);
+          break;
+        }
+        case 'tasks-toggle':
+          view.tasksCollapsed = !view.tasksCollapsed;
+          try { sessionStorage.setItem('mk.tasksCollapsed', view.tasksCollapsed ? '1' : '0'); } catch (err) { /* не важно */ }
+          MK.app.rerender();
+          break;
+        case 'task-done':
+          b.disabled = true;
+          M.markNotified(id);
+          break;
+        case 'task-client':
+          MK.openClientCard(id);
+          break;
         default: break;
       }
     });
@@ -220,6 +342,8 @@
       newName: '',
       newPhone: '',
       newIg: '',
+      newTg: '',
+      notifiedAt: a.notifiedAt || null,
       serviceId: a.serviceId || null,
       masterId: a.masterId || (masters[0] ? masters[0].id : null),
       date: a.date || opts.date || today,
@@ -287,9 +411,17 @@
         <div class="segmented segmented-wrap" data-part="status">
           ${Object.keys(S.STATUS).map((k) => `<button type="button" data-act="set-status" data-status="${k}" class="${f.status === k ? 'active' : ''}">${esc(S.STATUS[k])}</button>`).join('')}
         </div>
+      </section>
+      <section class="form-section">
+        <div class="section-label">Клиенту сообщили о записи?</div>
+        <div class="segmented segmented-wrap" data-part="notified">
+          <button type="button" data-act="set-notified" data-on="0" class="${f.notifiedAt ? '' : 'active'}">🔔 Не уведомлён</button>
+          <button type="button" data-act="set-notified" data-on="1" class="${f.notifiedAt ? 'active' : ''}">✓ Уведомлён</button>
+        </div>
       </section>` : ''}
       <label class="field"><span class="field-label">Заметка</span>
-        <textarea class="input" name="notes" rows="2" placeholder="Например: пожелания клиента"></textarea></label>`;
+        <textarea class="input" name="notes" rows="2" placeholder="Например: пожелания клиента"></textarea></label>
+      ${editing ? `<button type="button" class="btn btn-secondary btn-block btn-icon-text" data-act="form-calendar">${M.ICONS.cal}<span>${esc(MK.calendar.buttonLabel())}</span></button>` : ''}`;
 
     const part = (n) => wrap.querySelector(`[data-part="${n}"]`);
     const inp = (n) => wrap.querySelector(`[name="${n}"]`);
@@ -318,22 +450,28 @@
               <input class="input" name="nc-name" autocomplete="off" enterkeyhint="next"></label>
             <label class="field"><span class="field-label">Телефон</span>
               <input class="input" type="tel" name="nc-phone" inputmode="tel" autocomplete="off" placeholder="+7 900 123-45-67"></label>
+            <label class="field"><span class="field-label">Telegram</span>
+              <input class="input" name="nc-tg" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nick или ссылка t.me/…"></label>
+            <div class="warning" data-part="nc-tg-warn" hidden></div>
             <label class="field"><span class="field-label">Instagram</span>
-              <input class="input" name="nc-ig" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="@nick или ссылка"></label>
-            <p class="hint">Достаточно имени и телефона или Instagram.</p>
+              <input class="input" name="nc-ig" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nick или ссылка на профиль"></label>
+            <div class="warning" data-part="nc-ig-warn" hidden></div>
+            <p class="hint">Достаточно имени и одного способа связи: телефона, Telegram или Instagram.</p>
             <button type="button" class="btn btn-link" data-act="pick-existing">← Выбрать из списка клиентов</button>
           </div>`;
         const n = inp('nc-name');
         const p = inp('nc-phone');
         const g = inp('nc-ig');
-        n.value = f.newName; p.value = f.newPhone; g.value = f.newIg;
+        const t = inp('nc-tg');
+        n.value = f.newName; p.value = f.newPhone; g.value = f.newIg; t.value = f.newTg;
         n.addEventListener('input', () => { f.newName = n.value; });
         p.addEventListener('input', () => { f.newPhone = p.value; });
-        g.addEventListener('input', () => { f.newIg = g.value; });
+        MK.ui.bindNickInput(g, 'instagram', part('nc-ig-warn'), (v) => { f.newIg = v; });
+        MK.ui.bindNickInput(t, 'telegram', part('nc-tg-warn'), (v) => { f.newTg = v; });
         setTimeout(() => n.focus(), 50);
       } else {
         box.innerHTML = `
-          <input class="input" type="search" name="client-q" placeholder="Поиск: имя, телефон или Instagram" autocomplete="off" autocorrect="off" spellcheck="false">
+          <input class="input" type="search" name="client-q" placeholder="Поиск: имя, телефон, Telegram, Instagram" autocomplete="off" autocorrect="off" spellcheck="false">
           <div class="client-pick-list" data-part="client-results"></div>
           <button type="button" class="btn btn-secondary btn-block" data-act="new-client">+ Новый клиент</button>`;
         const q = inp('client-q');
@@ -396,20 +534,45 @@
         date: f.date, time: f.time, durationMin: f.durationMin,
         masterId: multi ? f.masterId : null, excludeId: f.id,
       });
-      if (!ov.length) { box.hidden = true; box.textContent = ''; return; }
-      const items = ov.map((o) => {
-        const c = S.getClient(o.clientId);
-        const s = S.getService(o.serviceId);
-        return `${o.time} — ${c ? c.name : 'клиент'}${s ? ' (' + s.name + ')' : ''}`;
-      });
+      const parts = [];
+      if (ov.length) {
+        const items = ov.map((o) => {
+          const c = S.getClient(o.clientId);
+          const s = S.getService(o.serviceId);
+          return `${o.time} — ${c ? c.name : 'клиент'}${s ? ' (' + s.name + ')' : ''}`;
+        });
+        parts.push(`<b>Пересечение по времени:</b> ${esc(items.join('; '))}.`);
+      }
+      // Время вне рабочего дня — тоже только предупреждение
+      const wh = S.workHours();
+      if (/^\d{2}:\d{2}$/.test(f.time)) {
+        const st = U.timeToMin(f.time);
+        if (st < U.timeToMin(wh.start) || st + (Number(f.durationMin) || 0) > U.timeToMin(wh.end)) {
+          parts.push(`<b>Вне рабочего времени</b> (${esc(wh.start)}–${esc(wh.end)}).`);
+        }
+      }
+      if (!parts.length) { box.hidden = true; box.textContent = ''; return; }
       box.hidden = false;
-      box.innerHTML = `<b>Пересечение по времени:</b> ${esc(items.join('; '))}.<br>Сохранить всё равно можно.`;
+      box.innerHTML = `${parts.join('<br>')}<br>Сохранить всё равно можно.`;
+    }
+    // Перенос записи на другую дату/время: прежнее «Уведомлён» уже неверно —
+    // переключаем на «Не уведомлён». Если потом пользователь сам нажмёт «Уведомлён», это уважается
+    // (сброс срабатывает только в момент фактического изменения даты/времени).
+    const seen = { date: f.date, time: f.time };
+    function resetNotifyOnMove() {
+      if (f.date === seen.date && f.time === seen.time) return;
+      seen.date = f.date;
+      seen.time = f.time;
+      if (!f.notifiedAt) return;
+      f.notifiedAt = null;
+      part('notified').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x.dataset.on === '0'));
     }
     function refreshTime(autoPick) {
       if (autoPick && !timeTouched) {
         f.time = S.nextFreeSlot(f.date, f.durationMin, multi ? f.masterId : null);
         inp('time').value = f.time;
       }
+      resetNotifyOnMove();
       renderSlots();
       updateWarning();
     }
@@ -479,6 +642,7 @@
           f.time = b.dataset.time;
           timeTouched = true;
           inp('time').value = f.time;
+          resetNotifyOnMove();
           renderSlots();
           updateWarning();
           break;
@@ -486,6 +650,31 @@
           f.status = b.dataset.status;
           part('status').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
           break;
+        case 'set-notified': {
+          const on = b.dataset.on === '1';
+          // Сохраняем исходное время отметки, если отметка уже была и запись не переносили
+          // (после переноса — новое время, иначе store сочтёт отметку старой и сбросит)
+          const moved = !!a.id && (f.date !== a.date || f.time !== a.time);
+          f.notifiedAt = on ? ((!moved && a.notifiedAt) || U.nowISO()) : null;
+          part('notified').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+          break;
+        }
+        case 'form-calendar': {
+          // Берём значения прямо из формы (даже не сохранённые) — синхронно в нажатии
+          const time = (inp('time').value || '').slice(0, 5);
+          MK.calendar.addToCalendar({
+            ...a,
+            clientId: f.clientId || a.clientId,
+            serviceId: f.serviceId,
+            masterId: f.masterId || null,
+            date: inp('date').value,
+            time,
+            durationMin: U.toInt(inp('duration').value, 0) || f.durationMin,
+            price: Math.max(0, U.toInt(inp('price').value, 0)),
+            notes: inp('notes').value.trim(),
+          });
+          break;
+        }
         default: break;
       }
     });
@@ -498,6 +687,7 @@
       if (!/^\d{2}:\d{2}/.test(inp('time').value)) return;
       f.time = inp('time').value.slice(0, 5);
       timeTouched = true;
+      resetNotifyOnMove();
       renderSlots();
       updateWarning();
     });
@@ -543,12 +733,17 @@
           return false;
         }
         const phone = U.normalizePhone(f.newPhone);
-        const ig = U.normalizeInstagram(f.newIg);
-        if (ig && !U.isInstagramValid(ig)) {
-          MK.ui.toast(IG_ERROR, 'error');
+        const igChk = U.checkNick('instagram', f.newIg);
+        const tgChk = U.checkNick('telegram', f.newTg);
+        if (igChk.error || tgChk.error) {
+          MK.ui.toast(igChk.error || tgChk.error, 'error');
           return false;
         }
-        const dups = S.findDuplicates({ phone, instagram: ig });
+        const ig = igChk.nick;
+        const tg = tgChk.nick;
+        // Мягкие предупреждения (ссылка на публикацию, короткий ник Telegram) — сохранению не мешают
+        [igChk.notice, tgChk.notice].filter(Boolean).forEach((n) => MK.ui.toast(n, 'info', 6000));
+        const dups = S.findDuplicates({ phone, instagram: ig, telegram: tg });
         if (dups.length) {
           const d = dups[0];
           const choice = await MK.ui.choose({
@@ -564,17 +759,17 @@
           if (choice === 'use') clientId = d.id;
         }
         if (!clientId) {
-          const c = await S.saveClient({ name, phone, instagram: ig, birthday: '', notes: '' });
+          const c = await S.saveClient({ name, phone, instagram: ig, telegram: tg, birthday: '', notes: '' });
           clientId = c.id;
-          if (!phone && !ig) {
-            MK.ui.toast('Клиент сохранён без телефона и Instagram — написать ему из приложения не получится.', 'info', 5000);
+          if (!phone && !ig && !tg) {
+            MK.ui.toast('Клиент сохранён без контактов — нет ни одного способа связи, написать ему из приложения не получится.', 'info', 5000);
           } else if (phone && !U.isPhoneComplete(phone)) {
             MK.ui.toast('Проверьте телефон клиента: номер похож на неполный.', 'info', 5000);
           }
         }
       }
 
-      await S.saveAppointment({
+      const saved = await S.saveAppointment({
         id: f.id || undefined,
         clientId,
         serviceId: f.serviceId,
@@ -585,9 +780,18 @@
         price: f.price,
         status: f.status,
         notes: f.notes,
+        notifiedAt: f.notifiedAt,
       });
       if (!editing) view.date = f.date;
-      MK.ui.toast(editing ? 'Запись обновлена' : 'Запись добавлена', 'success', 2000);
+      if (editing) {
+        MK.ui.toast('Запись обновлена', 'success', 2000);
+      } else {
+        // Новая запись: предлагаем сразу добавить её в календарь телефона.
+        // Кнопка в тосте — отдельное нажатие, поэтому iPhone откроет окно календаря.
+        MK.ui.toast('Запись добавлена', 'success', 10000, {
+          action: { label: MK.calendar.buttonLabel(), onClick: () => MK.calendar.addToCalendar(saved) },
+        });
+      }
       return true;
     }
 

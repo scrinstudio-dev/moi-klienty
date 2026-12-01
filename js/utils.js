@@ -170,18 +170,117 @@
     return s;
   }
 
-  // ---------- Instagram ----------
-  // Принимает «@nick», «nick», «instagram.com/nick», «https://www.instagram.com/nick/?hl=ru» → «nick»
-  function normalizeInstagram(input) {
+  // ---------- Ники Instagram и Telegram ----------
+  // Похоже ли значение на ссылку (а не на обычный ник)
+  function looksLikeLink(s) {
+    return /[/:]|\.(?:com|me|am|dog)\b/i.test(String(s || ''));
+  }
+
+  // Первые сегменты пути, которые в Instagram означают НЕ профиль
+  const IG_POST_SEGMENTS = new Set(['p', 'reel', 'reels', 'tv']);
+  const IG_SERVICE_SEGMENTS = new Set(['explore', 'accounts', 'direct', 'about', 'legal', 'developer', 'challenge', 'web', 'privacy']);
+
+  /*
+   * Разбор Instagram: ник из ссылки или из «@nick».
+   * Возвращает { nick, warn }: warn = 'post' — ссылка на публикацию (/p/…, /reel/…), ника в ней нет;
+   * 'service' — служебная страница Instagram; null — всё в порядке.
+   * Примеры → «nick»: https://www.instagram.com/nick/ · https://instagram.com/nick?igsh=abc&utm_source=qr ·
+   * instagram.com/nick/reels/ · m.instagram.com/nick · instagr.am/nick · https://ig.me/m/nick ·
+   * instagram.com/stories/nick/123 · instagram://user?username=nick · @nick · « nick ».
+   */
+  function parseInstagram(input) {
     let s = String(input ?? '').trim();
-    if (!s) return '';
-    const m = s.match(/(?:instagram\.com|instagr\.am|ig\.me\/m)\/([^/?#\s]+)/i);
-    if (m) s = m[1];
-    s = s.replace(/^@+/, '').replace(/\/+$/, '').trim().toLowerCase();
-    return s;
+    if (!s) return { nick: '', warn: null };
+    const app = s.match(/^instagram:\/\/user\?(?:[^#]*&)?username=([^&#\s]+)/i);
+    if (app) return { nick: cleanIgNick(app[1]), warn: null };
+    const dm = s.match(/(?:^|[/.@])ig\.me\/(?:m\/)?([^/?#\s]+)/i);
+    if (dm) return { nick: cleanIgNick(dm[1]), warn: null };
+    const host = s.match(/(?:^|[/.@])(?:instagram\.com|instagr\.am)(\/[^?#\s]*)?/i);
+    if (host) {
+      const segs = (host[1] || '').split('/').filter(Boolean).map((x) => decodeSafe(x));
+      if (!segs.length) return { nick: '', warn: null };
+      const first = segs[0].toLowerCase();
+      if (first === 'stories') return { nick: segs[1] ? cleanIgNick(segs[1]) : '', warn: segs[1] ? null : 'service' };
+      if (first === '_u') return { nick: segs[1] ? cleanIgNick(segs[1]) : '', warn: null };
+      if (IG_POST_SEGMENTS.has(first)) return { nick: '', warn: 'post' };
+      if (IG_SERVICE_SEGMENTS.has(first)) return { nick: '', warn: 'service' };
+      return { nick: cleanIgNick(segs[0]), warn: null };
+    }
+    return { nick: cleanIgNick(s), warn: null };
+  }
+  function cleanIgNick(s) {
+    return String(s || '').trim().replace(/^@+/, '').replace(/\/+$/, '').trim().toLowerCase();
+  }
+  function decodeSafe(s) {
+    try { return decodeURIComponent(s); } catch (e) { return s; }
+  }
+  // Принимает «@nick», «nick», ссылку на профиль → «nick». Ссылка на публикацию → '' (ника в ней нет).
+  function normalizeInstagram(input) {
+    return parseInstagram(input).nick;
   }
   function isInstagramValid(nick) {
     return /^[a-z0-9._]{1,30}$/.test(String(nick || ''));
+  }
+
+  /*
+   * Разбор Telegram: «@nick», «t.me/nick», «https://t.me/nick?start=…», «telegram.me/nick»,
+   * «tg://resolve?domain=nick» → «nick» (в нижнем регистре: ники Telegram не различают регистр).
+   * warn = 'invite' — ссылка-приглашение или номер (t.me/+…, t.me/joinchat/…), ника в ней нет.
+   */
+  function parseTelegram(input) {
+    let s = String(input ?? '').trim();
+    if (!s) return { nick: '', warn: null };
+    const tg = s.match(/^tg:\/\/resolve\?(?:[^#]*&)?domain=([^&#\s]+)/i);
+    if (tg) return { nick: cleanTgNick(tg[1]), warn: null };
+    // https://nick.t.me — так тоже бывает; проверяем ДО общего хоста, иначе «.t.me» совпадёт с ним и ник потеряется
+    const sub = s.match(/^(?:https?:\/\/)?([a-z0-9_]+)\.t\.me\/?$/i);
+    if (sub) return { nick: cleanTgNick(sub[1]), warn: null };
+    const host = s.match(/(?:^|[/.@])(?:t\.me|telegram\.me|telegram\.dog)(\/[^?#\s]*)?/i);
+    if (host) {
+      const segs = (host[1] || '').split('/').filter(Boolean).map((x) => decodeSafe(x));
+      if (!segs.length) return { nick: '', warn: null };
+      let first = segs[0];
+      if (first.startsWith('+') || /^(joinchat|addstickers|addemoji|share|proxy|socks|c)$/i.test(first)) {
+        return { nick: '', warn: 'invite' };
+      }
+      if (first.toLowerCase() === 's' && segs[1]) first = segs[1]; // t.me/s/channel — просмотр канала
+      return { nick: cleanTgNick(first), warn: null };
+    }
+    return { nick: cleanTgNick(s), warn: null };
+  }
+  function cleanTgNick(s) {
+    return String(s || '').trim().replace(/^@+/, '').replace(/\/+$/, '').trim().toLowerCase();
+  }
+  function normalizeTelegram(input) {
+    return parseTelegram(input).nick;
+  }
+  // Допустимые символы и длина до 32; короче 5 — сохраняем, но предупреждаем (см. checkNick)
+  function isTelegramValid(nick) {
+    return /^[a-z0-9_]{1,32}$/.test(String(nick || ''));
+  }
+
+  /*
+   * Проверка ника перед сохранением клиента.
+   * kind: 'instagram' | 'telegram'. Возвращает:
+   *  { nick, error } — error: текст ошибки, сохранять нельзя;
+   *  { nick, ignore: true, notice } — в поле не ник (ссылка на публикацию / приглашение): поле не сохраняем;
+   *  { nick, notice } — сохранить можно, но показать предупреждение.
+   */
+  function checkNick(kind, raw) {
+    if (kind === 'telegram') {
+      const r = parseTelegram(raw);
+      if (r.warn === 'invite') return { nick: '', ignore: true, notice: 'Ссылка-приглашение Telegram не сохранена — укажите ник пользователя.' };
+      if (!r.nick) return { nick: '' };
+      if (!isTelegramValid(r.nick)) return { nick: r.nick, error: 'Ник Telegram может содержать только латинские буквы, цифры и подчёркивание (до 32 символов).' };
+      if (r.nick.length < 5) return { nick: r.nick, notice: 'Ник Telegram короче 5 символов — проверьте, правильно ли он записан.' };
+      return { nick: r.nick };
+    }
+    const r = parseInstagram(raw);
+    if (r.warn === 'post') return { nick: '', ignore: true, notice: 'Ссылка на публикацию Instagram не сохранена — укажите ник или ссылку на профиль.' };
+    if (r.warn === 'service') return { nick: '', ignore: true, notice: 'Ссылка Instagram не ведёт на профиль — укажите ник клиента.' };
+    if (!r.nick) return { nick: '' };
+    if (!isInstagramValid(r.nick)) return { nick: r.nick, error: 'Ник Instagram может содержать только латинские буквы, цифры, точку и подчёркивание.' };
+    return { nick: r.nick };
   }
 
   // ---------- CSV ----------
@@ -319,7 +418,8 @@
     fmtDate, fmtDateNum, fmtDayTitle, fmtDateTime, timeToMin, minToTime, nowMinutes, fileStamp,
     num, money, compactNum, pct, plural, toInt,
     normalizePhone, isPhoneComplete, phoneDigits, formatPhone,
-    normalizeInstagram, isInstagramValid,
+    looksLikeLink, parseInstagram, normalizeInstagram, isInstagramValid,
+    parseTelegram, normalizeTelegram, isTelegramValid, checkNick,
     csvCell, toCSV, detectDelimiter, parseCSV,
     isIOS, isMobileDevice, isStandalone,
     downloadBlob, shareOrDownload,

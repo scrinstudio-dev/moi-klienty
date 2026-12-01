@@ -1,6 +1,6 @@
 /*
- * Экран «Настройки»: бизнес, услуги, мастера, шаблоны сообщений, резервная копия,
- * демо-данные, удаление данных, «О приложении».
+ * Экран «Настройки»: бизнес и рабочее время, услуги, мастера, шаблоны сообщений, напоминания,
+ * резервная копия, удаление данных, «О приложении».
  */
 (function (MK) {
   'use strict';
@@ -196,7 +196,8 @@
     const masters = S.allMasters();
     const archivedS = services.filter((s) => s.active === false);
     const archivedM = masters.filter((m) => m.active === false);
-    const demo = S.demoCount();
+    const wh = S.workHours();
+    const remind = S.remindDays();
     const ph = MK.messaging.PLACEHOLDERS;
 
     root.innerHTML = `
@@ -204,6 +205,13 @@
         <h3 class="card-title">Бизнес</h3>
         <label class="field"><span class="field-label">Название</span>
           <input class="input" name="businessName" autocomplete="off" maxlength="60"></label>
+        <div class="row-2">
+          <label class="field"><span class="field-label">Начало рабочего дня</span>
+            <input class="input" type="time" name="workDayStart" step="1800"></label>
+          <label class="field"><span class="field-label">Конец рабочего дня</span>
+            <input class="input" type="time" name="workDayEnd" step="1800"></label>
+        </div>
+        <p class="hint">В этих часах предлагается свободное время в форме записи. Записать клиента вне рабочего времени тоже можно — вручную в поле «Время».</p>
       </section>
 
       <section class="card">
@@ -248,6 +256,14 @@
           <label class="field"><span class="field-label">«Давно не приходили» — больше, дней</span>
             <input class="input" type="number" name="lostClientDays" inputmode="numeric" min="7" max="730"></label>
         </div>
+        <label class="field"><span class="field-label">Напоминать клиентам за … дней</span>
+          <select class="input" name="remindDaysAhead">
+            <option value="0">0 — только о сегодняшних записях</option>
+            <option value="1">1 — сегодня и завтра</option>
+            <option value="2">2 — сегодня и ещё 2 дня</option>
+            <option value="3">3 — сегодня и ещё 3 дня</option>
+          </select></label>
+        <p class="hint">Записи этих дней, о которых клиенту ещё не сообщили, показываются вверху экрана «Записи» в блоке «Уведомить клиентов», а их число — на вкладке «Записи».</p>
       </section>
 
       <section class="card" id="backup">
@@ -260,22 +276,14 @@
           <button type="button" class="btn btn-secondary" data-act="export-csv">Экспорт в CSV (Excel)</button>
           <button type="button" class="btn btn-secondary" data-act="import-csv">Импорт клиентов из CSV</button>
         </div>
-        <p class="hint">Импорт CSV: колонки «имя; телефон; заметки; instagram» (последние необязательны). Разделитель «;» или «,». Дубликаты по телефону и Instagram пропускаются.</p>
+        <p class="hint">Импорт CSV: колонки «имя; телефон; заметки; instagram; telegram» (последние необязательны). Разделитель «;» или «,». Дубликаты по телефону, Instagram и Telegram пропускаются.</p>
         <input type="file" name="restore-file" accept=".json,application/json" hidden>
         <input type="file" name="csv-file" accept=".csv,text/csv,text/plain" hidden>
       </section>
 
-      <section class="card">
-        <h3 class="card-title">Демо-данные</h3>
-        <p class="hint">Пример клиентов и записей, чтобы попробовать приложение. Помечены как «демо» и удаляются отдельно, ваши данные не затрагиваются.</p>
-        <div class="btn-col">
-          <button type="button" class="btn btn-secondary" data-act="demo-fill">Заполнить демо-данными</button>
-          ${demo.clients || demo.appointments ? `<button type="button" class="btn btn-secondary" data-act="demo-clear">Очистить демо (${demo.clients} клиентов, ${demo.appointments} записей)</button>` : ''}
-        </div>
-      </section>
-
       <section class="card card-danger">
         <h3 class="card-title">Удаление</h3>
+        ${S.demoCounts().clients + S.demoCounts().appointments > 0 ? `<button type="button" class="btn btn-danger-outline btn-block" data-act="delete-demo">Удалить демо-данные (${S.demoCounts().clients + S.demoCounts().appointments})</button>` : ''}
         <button type="button" class="btn btn-danger-outline btn-block" data-act="delete-all">Удалить все данные</button>
       </section>
 
@@ -294,6 +302,9 @@
     inp('returnTemplate').value = st.returnTemplate || '';
     inp('backupReminderDays').value = st.backupReminderDays;
     inp('lostClientDays').value = st.lostClientDays;
+    inp('workDayStart').value = wh.start;
+    inp('workDayEnd').value = wh.end;
+    inp('remindDaysAhead').value = String(remind);
 
     // Предпросмотр сообщения на примере
     const preview = () => {
@@ -330,6 +341,35 @@
       });
     });
 
+    // Рабочее время: сохраняем, только если начало раньше конца
+    ['workDayStart', 'workDayEnd'].forEach((n) => {
+      inp(n).addEventListener('change', () => {
+        const start = (inp('workDayStart').value || '').slice(0, 5);
+        const end = (inp('workDayEnd').value || '').slice(0, 5);
+        const cur = S.workHours();
+        if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) {
+          MK.ui.toast('Укажите время начала и конца рабочего дня.', 'error');
+          inp('workDayStart').value = cur.start;
+          inp('workDayEnd').value = cur.end;
+          return;
+        }
+        if (U.timeToMin(end) - U.timeToMin(start) < 60) {
+          MK.ui.toast('Конец рабочего дня должен быть хотя бы на час позже начала.', 'error');
+          inp('workDayStart').value = cur.start;
+          inp('workDayEnd').value = cur.end;
+          return;
+        }
+        S.saveSettings({ workDayStart: start, workDayEnd: end }, { silent: true })
+          .then(() => MK.ui.toast(`Рабочее время: ${start}–${end}`, 'success', 2000))
+          .catch(MK.reportError);
+      });
+    });
+    inp('remindDaysAhead').addEventListener('change', () => {
+      const v = Math.min(3, Math.max(0, U.toInt(inp('remindDaysAhead').value, MK.DEFAULTS.remindDaysAhead)));
+      // Не «тихо»: бейдж на вкладке «Записи» должен сразу пересчитаться
+      S.saveSettings({ remindDaysAhead: v }).catch(MK.reportError);
+    });
+
     inp('restore-file').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
@@ -345,6 +385,7 @@
       const b = e.target.closest('[data-act]');
       if (!b) return;
       switch (b.dataset.act) {
+        case 'delete-demo': MK.demo.askDelete(); break;
         case 'add-service': openServiceForm(null); break;
         case 'edit-service': openServiceForm(S.getService(b.dataset.id)); break;
         case 'toggle-archived-s': sv.showArchivedServices = !sv.showArchivedServices; MK.app.rerender(); break;
@@ -374,32 +415,6 @@
         case 'restore': inp('restore-file').click(); break;
         case 'export-csv': MK.backup.exportCSV().catch(MK.reportError); break;
         case 'import-csv': inp('csv-file').click(); break;
-        case 'demo-fill': {
-          const ok = await MK.ui.confirmDialog({
-            title: 'Добавить демо-данные?',
-            message: 'Будет добавлено около 40 клиентов и 300 записей. Потом их можно удалить кнопкой «Очистить демо» — ваши данные останутся.',
-            ok: 'Добавить',
-          });
-          if (!ok) return;
-          try {
-            const r = await MK.demo.fill();
-            MK.ui.toast(`Добавлено: ${r.clients} клиентов, ${r.appointments} записей`, 'success');
-          } catch (err) { MK.reportError(err); }
-          break;
-        }
-        case 'demo-clear': {
-          const ok = await MK.ui.confirmDialog({
-            title: 'Удалить демо-данные?',
-            message: 'Будут удалены только клиенты и записи с пометкой «демо».',
-            ok: 'Удалить', danger: true,
-          });
-          if (!ok) return;
-          try {
-            const r = await S.clearDemo();
-            MK.ui.toast(`Удалено: ${r.clients} клиентов, ${r.appointments} записей`, 'success');
-          } catch (err) { MK.reportError(err); }
-          break;
-        }
         case 'delete-all': askDeleteAll(); break;
         case 'check-update': MK.app.checkForUpdate(true); break;
         default: break;

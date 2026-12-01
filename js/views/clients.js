@@ -8,17 +8,13 @@
   const M = MK.messaging;
   const { esc } = U;
 
-  const IG_ERROR = 'Ник Instagram может содержать только латинские буквы, цифры, точку и подчёркивание.';
-
   const cv = { q: '', sort: 'name' };
   try {
     const s = sessionStorage.getItem('mk.clientSort');
     if (s === 'name' || s === 'visit' || s === 'sum') cv.sort = s;
   } catch (e) { /* не важно */ }
 
-  function contactLine(c) {
-    return [U.formatPhone(c.phone), c.instagram ? '@' + c.instagram : ''].filter(Boolean).join(' · ') || 'нет контактов';
-  }
+  const contactLine = M.contactLine;
 
   // ---------- Список ----------
   function sortedClients() {
@@ -44,7 +40,7 @@
       <button type="button" class="client-row" data-act="open" data-id="${esc(c.id)}">
         <div class="avatar">${esc(U.initials(c.name))}</div>
         <div class="grow">
-          <div class="client-name">${esc(c.name)}${c.demo ? ' <span class="tag">демо</span>' : ''}</div>
+          <div class="client-name">${esc(c.name)}${c.demo === true ? ' <span class="tag">демо</span>' : ''}</div>
           <div class="muted small">${esc(contactLine(c))}</div>
         </div>
         <div class="client-right">
@@ -58,7 +54,7 @@
     root.innerHTML = `
       <section class="toolbar">
         <div class="search-row">
-          <input class="input" type="search" name="q" placeholder="Поиск: имя, телефон, Instagram" autocomplete="off" autocorrect="off" spellcheck="false">
+          <input class="input" type="search" name="q" placeholder="Поиск: имя, телефон, Telegram, Instagram" autocomplete="off" autocorrect="off" spellcheck="false">
           <button type="button" class="btn btn-primary" data-act="new">+ Клиент</button>
         </div>
         <div class="toolbar-row">
@@ -147,9 +143,10 @@
           <div class="avatar avatar-lg">${esc(U.initials(c.name))}</div>
           <div class="grow">
             ${c.phone ? `<div><a href="${esc(M.telLink(c.phone))}">${esc(U.formatPhone(c.phone))}</a>${U.isPhoneComplete(c.phone) ? '' : ' <span class="tag tag-warn">проверьте номер</span>'}</div>` : ''}
-            ${c.instagram ? `<div><a href="https://instagram.com/${esc(encodeURIComponent(c.instagram))}" target="_blank" rel="noopener">@${esc(c.instagram)}</a></div>` : ''}
+            ${c.telegram ? `<div><a href="https://t.me/${esc(encodeURIComponent(c.telegram))}" target="_blank" rel="noopener">Telegram @${esc(c.telegram)}</a></div>` : ''}
+            ${c.instagram ? `<div><a href="https://instagram.com/${esc(encodeURIComponent(c.instagram))}" target="_blank" rel="noopener">Instagram @${esc(c.instagram)}</a></div>` : ''}
             ${bday ? `<div class="muted">${esc(bday)}</div>` : ''}
-            ${!c.phone && !c.instagram ? '<div class="muted">Нет ни телефона, ни Instagram</div>' : ''}
+            ${!M.hasContact(c) ? '<div class="muted">Нет ни одного способа связи</div>' : ''}
           </div>
         </div>
         ${M.contactButtonsHTML(c, text)}
@@ -238,9 +235,13 @@
         <input class="input" name="name" autocomplete="off" enterkeyhint="next" required></label>
       <label class="field"><span class="field-label">Телефон</span>
         <input class="input" type="tel" name="phone" inputmode="tel" autocomplete="off" placeholder="+7 900 123-45-67"></label>
+      <label class="field"><span class="field-label">Telegram</span>
+        <input class="input" name="telegram" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nick или ссылка t.me/…"></label>
+      <div class="warning" data-part="tg-warn" hidden></div>
       <label class="field"><span class="field-label">Instagram</span>
-        <input class="input" name="instagram" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="@nick или ссылка на профиль"></label>
-      <div class="warning" data-part="contact-warn" hidden>Нет ни телефона, ни Instagram — написать клиенту из приложения не получится. Сохранить всё равно можно.</div>
+        <input class="input" name="instagram" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nick или ссылка на профиль"></label>
+      <div class="warning" data-part="ig-warn" hidden></div>
+      <div class="warning" data-part="contact-warn" hidden>Нет ни одного способа связи (телефон, Telegram, Instagram) — написать клиенту из приложения не получится. Сохранить всё равно можно.</div>
       <label class="field"><span class="field-label">День рождения</span>
         <input class="input" type="date" name="birthday"></label>
       <label class="field"><span class="field-label">Заметки</span>
@@ -248,23 +249,31 @@
     const inp = (n) => wrap.querySelector(`[name="${n}"]`);
     inp('name').value = c.name || '';
     inp('phone').value = c.phone ? U.formatPhone(c.phone) : '';
-    inp('instagram').value = c.instagram ? '@' + c.instagram : '';
+    inp('instagram').value = c.instagram || '';
+    inp('telegram').value = c.telegram || '';
     inp('birthday').value = c.birthday || '';
     inp('notes').value = c.notes || '';
 
     const warn = wrap.querySelector('[data-part="contact-warn"]');
     let touched = editing;
     const checkContacts = () => {
-      warn.hidden = !touched || !!(inp('phone').value.trim() || inp('instagram').value.trim());
+      warn.hidden = !touched || !!(inp('phone').value.trim() || inp('instagram').value.trim() || inp('telegram').value.trim());
     };
-    ['phone', 'instagram'].forEach((n) => inp(n).addEventListener('input', () => { touched = true; checkContacts(); }));
+    ['phone', 'instagram', 'telegram'].forEach((n) => inp(n).addEventListener('input', () => { touched = true; checkContacts(); }));
+    // При вставке ссылки в поле сразу остаётся только ник
+    MK.ui.bindNickInput(inp('instagram'), 'instagram', wrap.querySelector('[data-part="ig-warn"]'), checkContacts);
+    MK.ui.bindNickInput(inp('telegram'), 'telegram', wrap.querySelector('[data-part="tg-warn"]'), checkContacts);
     checkContacts();
     if (!editing) setTimeout(() => inp('name').focus(), 80);
 
     async function save(modal) {
       const name = inp('name').value.trim();
       const phone = U.normalizePhone(inp('phone').value);
-      const instagram = U.normalizeInstagram(inp('instagram').value);
+      const igChk = U.checkNick('instagram', inp('instagram').value);
+      const tgChk = U.checkNick('telegram', inp('telegram').value);
+      // В поле ссылка не на профиль (публикация, приглашение) — это поле не меняем
+      const instagram = igChk.ignore ? (c.instagram || '') : igChk.nick;
+      const telegram = tgChk.ignore ? (c.telegram || '') : tgChk.nick;
       const birthday = U.isYMD(inp('birthday').value) ? inp('birthday').value : '';
       const notes = inp('notes').value.trim();
       if (!name) {
@@ -272,14 +281,15 @@
         inp('name').focus();
         return false;
       }
-      if (instagram && !U.isInstagramValid(instagram)) {
-        MK.ui.toast(IG_ERROR, 'error');
+      if (igChk.error || tgChk.error) {
+        MK.ui.toast(igChk.error || tgChk.error, 'error');
         return false;
       }
-      const dups = S.findDuplicates({ phone, instagram, excludeId: c.id });
+      const dups = S.findDuplicates({ phone, instagram, telegram, excludeId: c.id });
       if (dups.length) {
         const d = dups[0];
-        const by = phone && d.phone === phone ? 'таким телефоном' : 'таким Instagram';
+        const by = phone && d.phone === phone ? 'таким телефоном'
+          : telegram && d.telegram === telegram ? 'таким Telegram' : 'таким Instagram';
         const choice = await MK.ui.choose({
           title: 'Похожий клиент уже есть',
           message: `Клиент с ${by} уже есть: ${d.name} (${contactLine(d)}).`,
@@ -296,9 +306,11 @@
           return true;
         }
       }
-      const saved = await S.saveClient({ ...c, name, phone, instagram, birthday, notes });
-      if (!phone && !instagram) {
-        MK.ui.toast('Сохранено. Нет ни телефона, ни Instagram — связаться с клиентом не получится.', 'info', 5000);
+      const saved = await S.saveClient({ ...c, name, phone, instagram, telegram, birthday, notes });
+      // Мягкие предупреждения: ссылка не на профиль, короткий ник Telegram
+      [igChk.notice, tgChk.notice].filter(Boolean).forEach((n) => MK.ui.toast(n, 'info', 6000));
+      if (!phone && !instagram && !telegram) {
+        MK.ui.toast('Сохранено. Нет ни одного способа связи — связаться с клиентом из приложения не получится.', 'info', 5000);
       } else if (phone && !U.isPhoneComplete(phone)) {
         MK.ui.toast('Сохранено. Проверьте телефон: номер похож на неполный.', 'info', 5000);
       } else {

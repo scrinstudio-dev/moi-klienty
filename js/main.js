@@ -32,10 +32,17 @@
 
   // ---------- Шапка, вкладки, баннеры ----------
   function renderTabbar() {
-    $('#tabbar').innerHTML = TABS.map((t) => `
+    // Бейдж на «Записях»: сколько клиентов ещё не уведомлены (задачи «уведомить клиентов»)
+    const tasks = S.settings ? S.notifyTasks().tasks.length : 0;
+    $('#tabbar').innerHTML = TABS.map((t) => {
+      const badge = t.id === 'appointments' && tasks
+        ? `<span class="tab-badge" aria-label="Не уведомлено клиентов: ${tasks}">${tasks > 99 ? '99+' : tasks}</span>`
+        : '';
+      return `
       <button type="button" class="tab${t.id === current ? ' active' : ''}" data-tab="${t.id}" ${t.id === current ? 'aria-current="page"' : ''}>
-        ${t.icon}<span>${t.title}</span>
-      </button>`).join('');
+        <span class="tab-icon">${t.icon}${badge}</span><span>${t.title}</span>
+      </button>`;
+    }).join('');
   }
 
   function daysSinceBackup() {
@@ -247,9 +254,25 @@
       if (renderedDay !== U.todayYMD()) {
         if (MK.views.appointments.state.date === renderedDay) MK.views.appointments.state.date = U.todayYMD();
         rerender();
+      } else if (current === 'appointments' && !MK.ui.topModal()) {
+        // Время идёт: прошедшие сегодняшние записи уходят из задач «уведомить»
+        rerender();
+      } else {
+        renderTabbar();
       }
       checkForUpdate(false);
     });
+
+    // Раз в 5 минут: записи, время которых прошло, уходят из задач. На экране «Записи» без открытых окон
+    // перерисовываем экран целиком (блок задач и бейдж совпадают), иначе обновляем только бейдж
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (current === 'appointments' && !MK.ui.topModal()) rerender();
+      else renderTabbar();
+    }, 5 * 60 * 1000);
+
+    // Остатки демо-данных из версии 1.0.0 — предлагаем удалить (один раз за сеанс)
+    if (MK.demo) MK.demo.promptOnce();
 
     requestPersist().catch(() => {});
     registerSW();

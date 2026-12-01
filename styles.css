@@ -148,6 +148,19 @@ svg { flex: none; }
 }
 .tab svg { width: 26px; height: 26px; }
 .tab.active { color: var(--accent); }
+.tab-icon { position: relative; display: inline-flex; }
+.tab-badge {
+  position: absolute;
+  top: -4px; left: 17px;
+  min-width: 19px; height: 19px;
+  padding: 0 5px;
+  border-radius: 10px;
+  border: 2px solid var(--surface);
+  background: var(--danger); color: #fff;
+  font-size: 11px; font-weight: 800; line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- Кнопки ---------- */
 .btn {
@@ -184,10 +197,13 @@ svg { flex: none; }
 .btn-icon-only { width: 44px; padding: 0; }
 .btn-wa { color: #1a9e4b; }
 .btn-ig { color: #c4266f; }
+.btn-tg { color: #1d7fb8; }
 @media (prefers-color-scheme: dark) {
   .btn-wa { color: #4cd486; }
   .btn-ig { color: #ff6fae; }
+  .btn-tg { color: #5ec2f5; }
 }
+.btn-contact small { font-size: 12px; font-weight: 500; opacity: .85; }
 
 .icon-btn {
   width: 44px; height: 44px;
@@ -238,6 +254,13 @@ textarea.input { resize: vertical; min-height: 64px; line-height: 1.4; }
 input[type="date"].input, input[type="time"].input { text-align: left; }
 .input::-webkit-date-and-time-value { text-align: left; }
 input[type="search"].input::-webkit-search-cancel-button { -webkit-appearance: none; }
+select.input {
+  padding-right: 36px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
 
 .field { display: block; margin-bottom: 12px; }
 .field-label { display: block; margin-bottom: 4px; font-size: 14px; color: var(--text-2); }
@@ -396,6 +419,19 @@ input[type="search"].input::-webkit-search-cancel-button { -webkit-appearance: n
 .appt-cancelled .appt-client { text-decoration: line-through; }
 .appt-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 12px; }
 .appt-actions .btn { flex: 1 1 auto; }
+.appt-notify-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 8px; }
+.notify-pill {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  font-size: 14px; font-weight: 700;
+}
+.notify-pill.is-off { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.notify-pill.is-on { background: var(--success-soft); color: var(--success); }
+.btn-more { min-width: 44px; padding: 0 10px; font-size: 20px; letter-spacing: 1px; }
+.notify-mini { display: block; margin-top: 4px; font-size: 12px; }
+.notify-mini.is-off { filter: saturate(1.4); }
 .appt-compact { box-shadow: none; border-top: 1px solid var(--border); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .appt-compact .appt-main { padding: 10px 12px; }
 
@@ -428,6 +464,57 @@ input[type="search"].input::-webkit-search-cancel-button { -webkit-appearance: n
 .empty { padding: 32px 16px; text-align: center; color: var(--text-2); }
 .empty .btn { margin: 8px 0; }
 .fatal { color: var(--text); }
+
+/* ---------- Задачи «уведомить клиентов» ---------- */
+.tasks {
+  margin: 8px 0 6px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border: 1.5px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  overflow: hidden;
+}
+.tasks-head {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; min-height: 50px;
+  padding: 8px 14px;
+  border: 0;
+  background: var(--warn-soft);
+  color: var(--text);
+  text-align: left;
+  font-weight: 700; font-size: 16px;
+}
+.tasks-title { flex: 1; min-width: 0; }
+.tasks-title .muted { font-weight: 500; }
+.tasks-count {
+  min-width: 26px; height: 26px; padding: 0 7px;
+  border-radius: 13px;
+  background: var(--danger); color: #fff;
+  font-size: 14px; line-height: 26px; text-align: center;
+}
+.tasks-chev { color: var(--text-2); font-size: 14px; }
+.tasks-list { padding: 4px 12px 2px; }
+.task { padding: 10px 0 12px; border-bottom: 1px solid var(--border); }
+.task:last-child { border-bottom: 0; }
+.task-head { display: flex; flex-direction: column; gap: 2px; }
+.task-when { font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--accent); }
+.task-client { min-height: 40px; }
+.task .contact-row { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.task .btn-contact { min-height: 50px; }
+.task-foot { display: flex; gap: 8px; flex-wrap: wrap; }
+.task-foot .btn { flex: 1 1 140px; min-height: 50px; }
+.btn-task-done { font-size: 17px; font-weight: 800; border: 1.5px solid color-mix(in srgb, var(--success) 40%, transparent); }
+.tasks-ok {
+  padding: 10px 14px;
+  border: 0;
+  background: var(--success-soft); color: var(--success);
+  font-weight: 700; font-size: 15px;
+  box-shadow: none;
+}
+@supports not (border-color: color-mix(in srgb, red 50%, transparent)) {
+  .tasks { border-color: var(--warn-soft); }
+  .notify-pill.is-off, .btn-task-done { border-color: transparent; }
+}
 
 /* ---------- Клиенты ---------- */
 .client-list { border-radius: var(--radius); background: var(--surface); overflow: hidden; box-shadow: var(--shadow); }
@@ -665,6 +752,17 @@ input[type="search"].input::-webkit-search-cancel-button { -webkit-appearance: n
   transition: opacity .2s ease, transform .2s ease;
 }
 .toast.show { opacity: 1; transform: none; }
+.toast-with-action { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; }
+.toast-text { flex: 1; min-width: 0; }
+.toast-action {
+  flex: none;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 0; border-radius: 10px;
+  background: rgba(255, 255, 255, .2);
+  color: #fff;
+  font-size: 15px; font-weight: 700;
+}
 .toast-success { background: #17693a; }
 .toast-error { background: #b3261e; }
 
