@@ -172,12 +172,11 @@
     }
 
     function historyRow(a) {
-      const s = S.getService(a.serviceId);
       const m = a.masterId && S.hasMultipleMasters() ? S.getMaster(a.masterId) : null;
       return `
         <button type="button" class="history-row" data-act="appt" data-id="${esc(a.id)}">
           <div><b>${esc(U.fmtDate(a.date))}</b> <span class="muted">${esc(a.time)}</span></div>
-          <div class="grow muted">${esc(s ? s.name : 'Услуга удалена')}${m ? ' · ' + esc(m.name) : ''}</div>
+          <div class="grow muted">${esc(S.serviceNames(a))}${m ? ' · ' + esc(m.name) : ''}</div>
           <div class="history-right">${esc(U.money(a.price))}<span class="badge badge-${esc(a.status)}">${esc(S.STATUS[a.status])}</span></div>
         </button>`;
     }
@@ -191,7 +190,8 @@
         case 'edit': openClientForm({ client: c }); break;
         case 'again': {
           const st = S.clientStats(c.id);
-          MK.openAppointmentForm({ clientId: c.id, serviceId: st.lastServiceId, date: U.todayYMD() });
+          // Все услуги последнего визита (по текущим ценам каталога)
+          MK.openAppointmentForm({ clientId: c.id, services: st.lastServices, serviceId: st.lastServiceId, date: U.todayYMD() });
           break;
         }
         case 'appt': {

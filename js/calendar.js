@@ -75,20 +75,21 @@
 
   /*
    * Текст файла .ics для записи (CRLF между строками).
-   * appt: { id, clientId, serviceId, masterId, date, time, durationMin, price, notes }
+   * appt: { id, clientId, services, serviceId, masterId, date, time, durationMin, price, notes }
    */
   function buildICS(appt) {
     const c = S.getClient(appt.clientId);
-    const s = S.getService(appt.serviceId);
     const business = (S.settings && S.settings.businessName) || MK.DEFAULTS.businessName;
     const clientName = c ? c.name : 'Клиент';
-    const serviceName = s ? s.name : 'Запись';
+    // Все услуги записи: в заголовке «Стрижка + Укладка», в описании — через запятую
+    const serviceName = S.serviceNames(appt, ' + ', 'Запись');
+    const svcLines = S.apptServices(appt);
     const { start, end } = startEnd(appt);
 
     // Календарь телефона может синхронизироваться с iCloud/Google, поэтому телефон, ники и заметки клиента
     // в событие НЕ кладём — личные данные клиентов должны оставаться только на этом телефоне.
     const desc = [
-      `Услуга: ${serviceName}`,
+      svcLines.length > 1 ? `Услуги: ${S.serviceNames(appt, ', ')}` : `Услуга: ${serviceName}`,
       `Цена: ${U.money(appt.price)}`,
       'Мои клиенты',
     ].join('\n');

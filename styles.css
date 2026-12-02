@@ -20,6 +20,16 @@
   --info: #2459d6;
   --info-soft: #e4ecfd;
   --muted-soft: #ecebef;
+  /* «Ожидаем клиента» (оранжевый): текст, полоска/точка, фон бейджа */
+  --waiting: #b93d09;
+  --waiting-line: #f2700f;
+  --waiting-soft: #ffedd5;
+  /* Кнопка «Пришёл», пока клиент не отмечен (янтарная) */
+  --arrive: #5c3d00;
+  --arrive-bg: #ffe08a;
+  --arrive-border: #e0b02e;
+  /* Календарь: «сегодня» — красным, как в календаре iPhone */
+  --cal-red: #d70015;
   --shadow: 0 1px 2px rgba(30, 20, 60, .06), 0 2px 8px rgba(30, 20, 60, .05);
   --tabbar-h: 58px;
   --radius: 14px;
@@ -51,6 +61,13 @@
     --info: #8fb1ff;
     --info-soft: #1f2d4d;
     --muted-soft: #2f2c38;
+    --waiting: #ffa25c;
+    --waiting-line: #ff8a30;
+    --waiting-soft: #47280f;
+    --arrive: #ffd665;
+    --arrive-bg: #4d3a0c;
+    --arrive-border: #8a6a1a;
+    --cal-red: #ff453a;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4);
   }
 }
@@ -191,6 +208,14 @@ svg { flex: none; }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger-outline { background: transparent; color: var(--danger); border-color: currentColor; }
 .btn-done { background: var(--success-soft); color: var(--success); }
+/* «Пришёл» у неотмеченной записи — действие (янтарная), а не состояние */
+.btn-arrive { background: var(--arrive-bg); color: var(--arrive); border-color: var(--arrive-border); }
+/* Плашка выбранного статуса у отмеченной записи (не кнопка) */
+.btn-state { border-width: 2px; cursor: default; }
+.btn-state:active { transform: none; }
+.btn-state-done { background: var(--success-soft); color: var(--success); border-color: var(--success); }
+.btn-state-noshow { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+.btn-state-cancelled { background: var(--muted-soft); color: var(--text-2); border-color: var(--text-2); }
 .btn-sm { padding: 8px 12px; font-size: 15px; }
 .btn-block { width: 100%; }
 .btn-link { background: none; border: 0; color: var(--accent); padding: 0; min-height: 44px; font-weight: 600; }
@@ -318,6 +343,21 @@ select.input {
 .chip.active { border-color: var(--accent); background: var(--accent-soft); }
 .chips-small .chip { min-height: 44px; font-size: 15px; font-weight: 500; }
 
+/* Выбранные услуги в форме записи: название, цена строки, «убрать»; ниже — «Итого» */
+.svc-lines { margin: 10px 0 8px; }
+.svc-line {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.svc-line-name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.svc-line-name small { font-size: 13px; color: var(--text-2); }
+.svc-line-price { display: flex; align-items: center; gap: 4px; flex: none; }
+.svc-line-price .input { width: 96px; text-align: right; }
+.svc-line .icon-btn { color: var(--text-2); }
+.svc-total { display: flex; flex-direction: column; padding: 8px 0 2px; font-size: 16px; }
+.svc-total small { font-size: 13px; color: var(--warn); }
+
 .slots {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
@@ -395,6 +435,7 @@ select.input {
   box-shadow: var(--shadow);
   overflow: hidden;
 }
+.appt-waiting, .appt-unmarked { border-left-color: var(--waiting-line); }
 .appt-done { border-left-color: var(--success); }
 .appt-cancelled { border-left-color: var(--text-2); }
 .appt-noshow { border-left-color: var(--danger); }
@@ -447,19 +488,99 @@ select.input {
 .badge-done { background: var(--success-soft); color: var(--success); }
 .badge-cancelled { background: var(--muted-soft); color: var(--text-2); }
 .badge-noshow { background: var(--danger-soft); color: var(--danger); }
+.badge-waiting, .badge-unmarked { background: var(--waiting-soft); color: var(--waiting); font-weight: 700; }
 
-.week-day { margin-bottom: 14px; }
-.week-day-head {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  width: 100%; min-height: 44px;
-  padding: 6px 2px;
-  margin-bottom: 6px;
+/* Цвет статуса для полосок и точек: класс st-<статус> задаёт --st */
+.st-scheduled { --st: var(--info); }
+.st-waiting, .st-unmarked { --st: var(--waiting-line); }
+.st-done { --st: var(--success); }
+.st-noshow { --st: var(--danger); }
+.st-cancelled { --st: var(--text-2); }
+
+/* Переключатель «День / Неделя / Месяц» — три кнопки помещаются рядом с «Сегодня» */
+.segmented-mode button { padding: 0 12px; }
+
+/* ---------- Календарь: «Неделя» и «Месяц» ---------- */
+.cal {
+  margin: 2px 0 14px;
+  padding: 6px 2px 6px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  touch-action: pan-y; /* вертикальная прокрутка — браузеру, горизонтальный свайп — нам */
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cal-wd, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-wd { padding: 2px 0 4px; text-align: center; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.cal-grid { row-gap: 2px; }
+.cal-day {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  min-width: 0; min-height: 50px;
+  padding: 3px 0 4px;
+  border: 0; background: none;
+  color: var(--text);
+}
+.cal-num {
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  font-size: 18px; font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.cal-day:active .cal-num { background: var(--surface-2); }
+.cal-day.is-today .cal-num { color: var(--cal-red); font-weight: 700; }
+.cal-day.is-selected .cal-num { background: var(--text); color: var(--surface); font-weight: 700; }
+.cal-day.is-selected.is-today .cal-num { background: var(--cal-red); color: #fff; }
+.cal-day.is-other { color: var(--text-2); }
+.cal-day.is-other .cal-num, .cal-day.is-other .cal-dots { opacity: .55; }
+.cal-dots { display: flex; justify-content: center; gap: 3px; height: 6px; }
+.cal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--st); }
+.cal-anim-next { animation: cal-in-next .22s ease-out; }
+.cal-anim-prev { animation: cal-in-prev .22s ease-out; }
+@keyframes cal-in-next { from { transform: translateX(30%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes cal-in-prev { from { transform: translateX(-30%); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* Список записей выбранного дня */
+.cal-list-title { margin: 0 2px 8px; font-size: 18px; font-weight: 800; }
+.cal-list-title .muted { font-size: 15px; font-weight: 600; }
+.cal-rows { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.cal-row {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 68px;
+  padding: 10px 12px;
   border: 0; border-bottom: 1px solid var(--border);
   background: none;
-  font-weight: 700; text-align: left;
+  text-align: left;
 }
-.week-day-head .muted { font-weight: 500; font-size: 14px; }
-.week-day.is-today .week-day-head { color: var(--accent); }
+.cal-row:last-child { border-bottom: 0; }
+.cal-row:active { background: var(--surface-2); }
+.cal-row-time { flex: none; width: 68px; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.cal-row-time b { font-size: 18px; }
+.cal-row-time small { font-size: 13px; color: var(--text-2); }
+.cal-row-info {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column;
+  align-self: stretch; justify-content: center;
+  padding-left: 10px;
+  border-left: 4px solid var(--st); /* полоска статуса, без скругления */
+}
+.cal-row-client {
+  font-size: 18px; font-weight: 700; line-height: 1.25;
+  overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; /* длинное имя — в две строки */
+}
+.cal-row-sub { font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.cal-row-price { font-size: 15px; font-weight: 700; }
+.cal-row-side { flex: none; max-width: 96px; display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.cal-row-side .badge { white-space: normal; text-align: center; border-radius: 10px; }
+.cal-row.st-cancelled .cal-row-time, .cal-row.st-cancelled .cal-row-info,
+.cal-row.st-noshow .cal-row-time, .cal-row.st-noshow .cal-row-info { opacity: .7; }
+.cal-row.st-cancelled .cal-row-client { text-decoration: line-through; }
+.cal-empty { padding: 20px 16px; border-radius: var(--radius); background: var(--surface); text-align: center; color: var(--text-2); }
+.cal-empty p { margin: 0 0 8px; font-size: 17px; }
+.appt-sheet .appt { box-shadow: none; margin-bottom: 0; }
 
 .empty { padding: 32px 16px; text-align: center; color: var(--text-2); }
 .empty .btn { margin: 8px 0; }
@@ -640,7 +761,7 @@ select.input {
   background: none; text-align: left;
 }
 .rank-row .muted, .rank-row b { white-space: nowrap; }
-.card, .week-day { scroll-margin-top: calc(var(--sa-top) + 80px); }
+.card { scroll-margin-top: calc(var(--sa-top) + 80px); }
 .rank-row::before { content: counter(rank); width: 22px; color: var(--text-2); font-weight: 700; font-size: 14px; flex: none; }
 .lost-list { display: flex; flex-direction: column; }
 .lost-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border); }
@@ -768,4 +889,5 @@ select.input {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
+  .cal-anim-next, .cal-anim-prev { animation: none; }
 }

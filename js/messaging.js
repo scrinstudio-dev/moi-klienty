@@ -19,13 +19,13 @@
   }
 
   function contextFor(client, appt) {
-    const service = appt ? S.getService(appt.serviceId) : null;
     const master = appt && appt.masterId ? S.getMaster(appt.masterId) : null;
     return {
       'имя': client ? client.name : '',
       'дата': appt ? U.fmtDate(appt.date) : '',
       'время': appt ? appt.time : '',
-      'услуга': service ? service.name : '',
+      // Все услуги записи через запятую: «Стрижка, Укладка»
+      'услуга': appt ? S.serviceNames(appt, ', ', '') : '',
       'цена': appt ? U.money(appt.price) : '',
       'мастер': master ? master.name : '',
       'салон': S.settings.businessName || MK.DEFAULTS.businessName,

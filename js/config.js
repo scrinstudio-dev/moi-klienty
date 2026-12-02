@@ -71,8 +71,8 @@
   // Технические константы (менять не нужно)
   MK.APP = Object.freeze({
     id: 'moi-klienty',      // метка файла резервной копии
-    version: '1.1.0',       // версия приложения (показывается в «О приложении»)
-    backupVersion: 1,       // версия формата резервной копии (см. MK.backup.migrate)
+    version: '1.2.0',       // версия приложения (показывается в «О приложении»)
+    backupVersion: 2,       // версия формата резервной копии (см. MK.backup.migrate); 2 — несколько услуг в записи
     dbName: 'moi-klienty',  // имя базы IndexedDB
     dbVersion: 1,           // версия схемы IndexedDB (см. onupgradeneeded в db.js)
   });

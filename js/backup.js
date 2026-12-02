@@ -2,7 +2,9 @@
  * Резервные копии (JSON), экспорт в CSV и импорт клиентов из CSV.
  *
  * Формат копии:
- * { app: "moi-klienty", version: 1, exportedAt, data: { clients, services, masters, appointments, settings } }
+ * { app: "moi-klienty", version: 2, exportedAt, data: { clients, services, masters, appointments, settings } }
+ * Версия 2: у записи есть services: [{ serviceId, name, price, durationMin }] (serviceId записи = первая услуга).
+ * Копии версии 1 (одна услуга в записи) загружаются через миграцию 1→2.
  */
 (function (MK) {
   'use strict';
@@ -53,11 +55,22 @@
   // ---------- Миграции формата копии ----------
   /*
    * migrate(backup) — приводит копию старой версии к текущей.
-   * Сейчас версия одна (1). Когда формат изменится, добавьте шаг в MIGRATIONS:
-   *   1: (b) => { ...переделать b.data под версию 2...; return b; }
+   * MIGRATIONS[n] переделывает b.data версии n под версию n+1. Новый шаг: N: (b) => { ...; return b; }
    */
   const MIGRATIONS = {
-    // 1: (b) => b,  // пример: переход с версии 1 на версию 2
+    // 1 → 2: одна услуга в записи → список услуг. Строка строится из serviceId, итоговых цены и длительности;
+    // название — из услуг этой же копии (если услуги там нет — пустое, приложение покажет «Услуга удалена»)
+    1: (b) => {
+      const d = b.data;
+      const svc = new Map((Array.isArray(d.services) ? d.services : [])
+        .filter((s) => s && s.id != null).map((s) => [String(s.id), s]));
+      if (Array.isArray(d.appointments)) {
+        d.appointments = d.appointments.map((a) => (a && typeof a === 'object' && !Array.isArray(a.services)
+          ? { ...a, services: S.legacyServiceLines(a, (id) => svc.get(id) || null) }
+          : a));
+      }
+      return b;
+    },
   };
   function migrate(backup) {
     let b = JSON.parse(JSON.stringify(backup));
@@ -112,15 +125,18 @@
       ...m, id: str(m.id), name: str(m.name), active: m.active !== false,
       updatedAt: str(m.updatedAt) || now,
     }));
+    // Услуги записи: очищенный список; если его нет или он пуст — строится из serviceId (как при миграции 1→2)
+    const svcById = new Map(services.map((s) => [s.id, s]));
     const appointments = arr(data.appointments)
       .filter((a) => a && a.id && a.clientId && U.isYMD(a.date) && /^\d{2}:\d{2}$/.test(a.time))
-      .map((a) => ({
+      .map((a) => S.normalizeAppointment({
         ...keepDemo(a), id: str(a.id), clientId: str(a.clientId), serviceId: str(a.serviceId),
+        services: S.cleanServiceLines(a.services),
         masterId: a.masterId ? str(a.masterId) : null,
         price: Number(a.price) || 0, durationMin: Number(a.durationMin) || 0,
         status: STATUSES.has(a.status) ? a.status : 'scheduled',
         notes: str(a.notes), notifiedAt: isoOrNull(a.notifiedAt), updatedAt: str(a.updatedAt) || now,
-      }));
+      }, (id) => svcById.get(id) || null));
     const settings = data.settings && typeof data.settings === 'object'
       ? { ...data.settings, id: 'main', updatedAt: str(data.settings.updatedAt) || now }
       : null;
@@ -244,14 +260,14 @@
         st.visits, Math.round(st.spent), U.fmtDateNum(st.lastVisit), U.fmtDateTime(c.createdAt),
       ]);
     });
-    const apptRows = [['Дата', 'Время', 'Клиент', 'Телефон', 'Instagram', 'Telegram', 'Услуга', 'Мастер', 'Цена', 'Длительность, мин', 'Статус', 'Уведомлён', 'Заметка']];
+    // «Услуги» — все услуги записи через « + », «Итоговая цена» и длительность — итог записи
+    const apptRows = [['Дата', 'Время', 'Клиент', 'Телефон', 'Instagram', 'Telegram', 'Услуги', 'Мастер', 'Итоговая цена', 'Длительность, мин', 'Статус', 'Уведомлён', 'Заметка']];
     [...S.state.appointments].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).forEach((a) => {
       const c = S.getClient(a.clientId);
-      const s = S.getService(a.serviceId);
       const m = a.masterId ? S.getMaster(a.masterId) : null;
       apptRows.push([
         U.fmtDateNum(a.date), a.time, c ? c.name : '', c ? c.phone : '', c ? c.instagram || '' : '', c ? c.telegram || '' : '',
-        s ? s.name : '', m ? m.name : '', a.price, a.durationMin, S.STATUS[a.status] || a.status,
+        S.serviceNames(a, ' + ', ''), m ? m.name : '', a.price, a.durationMin, S.STATUS[a.status] || a.status,
         a.notifiedAt ? `да, ${U.fmtDateTime(a.notifiedAt)}` : 'нет', a.notes,
       ]);
     });

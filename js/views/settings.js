@@ -243,7 +243,7 @@
           <textarea class="input" name="returnTemplate" rows="3"></textarea></label>
         <div class="field-label">Нажмите, чтобы вставить в текст:</div>
         <div class="chips chips-small">${ph.map((p) => `<button type="button" class="chip" data-act="placeholder" data-ph="{${p}}">{${p}}</button>`).join('')}</div>
-        <p class="hint">{имя} — имя клиента, {дата} и {время} — дата и время записи, {услуга}, {цена}, {мастер}, {салон} — название из поля «Бизнес».</p>
+        <p class="hint">{имя} — имя клиента, {дата} и {время} — дата и время записи, {услуга} (несколько — через запятую), {цена}, {мастер}, {салон} — название из поля «Бизнес».</p>
         <div class="preview-box" data-part="preview"></div>
         <button type="button" class="btn btn-ghost" data-act="reset-templates">Вернуть стандартные тексты</button>
       </section>

@@ -8,19 +8,31 @@
   const M = MK.messaging;
   const { esc } = U;
 
-  // Состояние экрана: выбранный день и режим «День / Неделя»; свёрнут ли блок задач
-  const view = { date: U.todayYMD(), mode: 'day', tasksCollapsed: false };
+  // Состояние экрана: выбранный день, вид «День / Неделя / Месяц»; свёрнут ли блок задач;
+  // anim — направление короткой анимации календаря после листания ('next' | 'prev')
+  const MODES = ['day', 'week', 'month'];
+  const view = { date: U.todayYMD(), mode: 'day', tasksCollapsed: false, anim: '' };
   try {
-    const m = sessionStorage.getItem('mk.apptMode');
-    if (m === 'day' || m === 'week') view.mode = m;
+    // Вид запоминаем между запусками (localStorage), а свёрнутость задач — только на сеанс
+    const m = localStorage.getItem('mk.apptMode');
+    if (MODES.includes(m)) view.mode = m;
+  } catch (e) { /* хранилище недоступно — не страшно */ }
+  try {
     view.tasksCollapsed = sessionStorage.getItem('mk.tasksCollapsed') === '1';
   } catch (e) { /* хранилище сеанса недоступно — не страшно */ }
 
+  // До этого момента касания по календарю не считаются нажатием (сразу после свайпа)
+  let swipeGuardUntil = 0;
+
   const contactLine = M.contactLine;
 
+  // st — статус для показа (S.displayStatus): scheduled | waiting | unmarked | done | noshow | cancelled
   function statusBadge(st) {
-    return `<span class="badge badge-${esc(st)}">${esc(S.STATUS[st] || st)}</span>`;
+    return `<span class="badge badge-${esc(st)}">${esc(S.DISPLAY_STATUS[st] || st)}</span>`;
   }
+
+  // Плашка текущего статуса (вместо кнопок) у отмеченной записи — показывает, что уже выбрано
+  const STATE_LABEL = { done: '✓ Пришёл', noshow: '✕ Не пришёл', cancelled: 'Отменена' };
 
   // Отметку «уведомлён» показываем у запланированных записей (и у остальных — если клиента уже уведомили)
   function showsNotify(a) {
@@ -33,21 +45,24 @@
   }
 
   // ---------- Карточка записи ----------
-  function cardHTML(a, compact) {
+  function cardHTML(a, compact, now = new Date()) {
     const c = S.getClient(a.clientId);
-    const s = S.getService(a.serviceId);
     const m = a.masterId ? S.getMaster(a.masterId) : null;
     const end = U.minToTime(U.timeToMin(a.time) + (Number(a.durationMin) || 0));
-    const sub = [s ? s.name : 'Услуга удалена', S.hasMultipleMasters() && m ? m.name : ''].filter(Boolean).join(' · ');
+    const sub = [S.serviceNames(a), S.hasMultipleMasters() && m ? m.name : ''].filter(Boolean).join(' · ');
     const id = esc(a.id);
+    const ds = S.displayStatus(a, now);
 
     let actions = '';
     if (!compact) {
+      // Пока клиент не отмечен — «Пришёл» янтарная (действие, а не состояние);
+      // у отмеченной записи — плашка выбранного статуса цветом статуса и кнопка «Вернуть»
       const statusBtns = a.status === 'scheduled'
-        ? `<button type="button" class="btn btn-sm btn-done" data-act="status" data-status="done" data-id="${id}">✓ Пришёл</button>
+        ? `<button type="button" class="btn btn-sm btn-arrive" data-act="status" data-status="done" data-id="${id}">✓ Пришёл</button>
            <button type="button" class="btn btn-sm" data-act="status" data-status="noshow" data-id="${id}">Не пришёл</button>
            <button type="button" class="btn btn-sm" data-act="status" data-status="cancelled" data-id="${id}">Отменить</button>`
-        : `<button type="button" class="btn btn-sm" data-act="status" data-status="scheduled" data-id="${id}">↺ Вернуть в «Запланирована»</button>`;
+        : `<span class="btn btn-sm btn-state btn-state-${esc(a.status)}" role="status">${esc(STATE_LABEL[a.status] || S.STATUS[a.status] || a.status)}</span>
+           <button type="button" class="btn btn-sm" data-act="status" data-status="scheduled" data-id="${id}" aria-label="Вернуть в «Запланирована»" title="Вернуть в «Запланирована»">↺ Вернуть</button>`;
       const contactBtns = c
         ? (c.phone ? `<a class="btn btn-sm btn-icon-text" href="${esc(M.telLink(c.phone))}">${M.ICONS.call}<span>Позвонить</span></a>` : '') +
           (M.hasContact(c) ? `<button type="button" class="btn btn-sm btn-icon-text" data-act="write" data-id="${id}">${M.ICONS.write}<span>Написать</span></button>` : '')
@@ -66,7 +81,7 @@
       : '';
 
     return `
-      <article class="appt appt-${esc(a.status)}${compact ? ' appt-compact' : ''}">
+      <article class="appt appt-${esc(ds)}${compact ? ' appt-compact' : ''}">
         <button type="button" class="appt-main" data-act="edit" data-id="${id}" aria-label="Изменить запись ${esc(a.time)}">
           <div class="appt-time"><b>${esc(a.time)}</b><small>${esc(end)}</small></div>
           <div class="appt-info">
@@ -76,7 +91,7 @@
           </div>
           <div class="appt-side">
             <div class="appt-price">${esc(U.money(a.price))}</div>
-            ${statusBadge(a.status)}
+            ${statusBadge(ds)}
             ${compactNotify}
           </div>
         </button>
@@ -93,10 +108,9 @@
 
   function taskHTML(a) {
     const c = S.getClient(a.clientId);
-    const s = S.getService(a.serviceId);
     const m = a.masterId && S.hasMultipleMasters() ? S.getMaster(a.masterId) : null;
     const id = esc(a.id);
-    const sub = [s ? s.name : 'Услуга удалена', m ? m.name : ''].filter(Boolean).join(' · ');
+    const sub = [S.serviceNames(a), m ? m.name : ''].filter(Boolean).join(' · ');
     return `
       <div class="task">
         <div class="task-head">
@@ -168,66 +182,342 @@
     </div>`;
   }
 
+  // ---------- Календарь: виды «Неделя» и «Месяц» ----------
+  const DOT_ORDER = ['waiting', 'unmarked', 'scheduled', 'done', 'noshow', 'cancelled'];
+  const isActive = (a) => a.status !== 'cancelled' && a.status !== 'noshow';
+  const sumOf = (list) => list.filter(isActive).reduce((s, a) => s + (Number(a.price) || 0), 0);
+
+  // До трёх точек под числом — по статусам записей дня (цвет статуса)
+  function dotsHTML(list, now) {
+    const set = new Set(list.map((a) => S.displayStatus(a, now)));
+    return DOT_ORDER.filter((s) => set.has(s)).slice(0, 3).map((s) => `<i class="cal-dot st-${s}"></i>`).join('');
+  }
+
+  function dayCellHTML(d, list, today, other, now) {
+    const sel = d === view.date;
+    const cls = ['cal-day', d === today ? 'is-today' : '', sel ? 'is-selected' : '', other ? 'is-other' : ''].filter(Boolean).join(' ');
+    const label = `${U.WD_FULL[U.weekdayIdx(d)]}, ${U.fmtDate(d)}${d === today ? ', сегодня' : ''}: ` +
+      (list.length ? `записей ${list.length}` : 'записей нет');
+    return `<button type="button" class="${cls}" data-act="pick" data-date="${d}" aria-pressed="${sel}" aria-label="${esc(label)}">
+        <span class="cal-num">${U.parseYMD(d).getDate()}</span>
+        <span class="cal-dots" aria-hidden="true">${dotsHTML(list, now)}</span>
+      </button>`;
+  }
+
+  // Первый и последний день месяца выбранной даты
+  function monthBounds(ymd) {
+    const p = U.parseYMD(ymd);
+    return {
+      first: U.toYMD(new Date(p.getFullYear(), p.getMonth(), 1)),
+      last: U.toYMD(new Date(p.getFullYear(), p.getMonth() + 1, 0)),
+    };
+  }
+
+  function calendarHTML(isMonth, today, now) {
+    let from;
+    let to;
+    if (isMonth) {
+      const mb = monthBounds(view.date);
+      from = U.weekStart(mb.first);
+      to = U.addDays(U.weekStart(mb.last), 6); // 4–6 недель целиком
+    } else {
+      from = U.weekStart(view.date);
+      to = U.addDays(from, 6);
+    }
+    const byDate = S.appointmentsInRange(from, to); // один проход по записям вместо запроса на каждый день
+    const month = view.date.slice(0, 7);
+    let cells = '';
+    for (let d = from; d <= to; d = U.addDays(d, 1)) {
+      cells += dayCellHTML(d, byDate.get(d) || [], today, isMonth && d.slice(0, 7) !== month, now);
+    }
+    const anim = view.anim ? ` cal-anim-${view.anim}` : '';
+    return `
+      <section class="cal cal-${isMonth ? 'month' : 'week'}" aria-label="Календарь. Листайте влево или вправо">
+        <div class="cal-wd" aria-hidden="true">${U.WD_SHORT.map((w, i) => `<span${i >= 5 ? ' class="is-weekend"' : ''}>${w}</span>`).join('')}</div>
+        <div class="cal-grid${anim}">${cells}</div>
+      </section>`;
+  }
+
+  // Список записей выбранного дня под календарём
+  function dayListHTML(today, now) {
+    const d = view.date;
+    const list = S.appointmentsOn(d);
+    const diff = U.daysBetween(today, d);
+    const rel = diff === 0 ? 'Сегодня, ' : diff === 1 ? 'Завтра, ' : diff === -1 ? 'Вчера, ' : '';
+    const title = `${rel}${U.WD_SHORT[U.weekdayIdx(d)]}, ${U.fmtDate(d)}`;
+    const meta = list.length ? ` · записей: ${list.length} · ${U.money(sumOf(list))}` : '';
+    const head = `<h2 class="cal-list-title">${esc(title)}<span class="muted">${esc(meta)}</span></h2>`;
+    if (!list.length) {
+      return `${head}
+        <div class="cal-empty">
+          <p>Записей нет</p>
+          <button type="button" class="btn btn-primary" data-act="new">+ Запись</button>
+        </div>`;
+    }
+    const multi = S.hasMultipleMasters();
+    const rows = list.map((a) => {
+      const c = S.getClient(a.clientId);
+      const m = multi && a.masterId ? S.getMaster(a.masterId) : null;
+      const ds = S.displayStatus(a, now);
+      const sub = [S.serviceNames(a), m ? m.name : ''].filter(Boolean).join(' · ');
+      const mini = a.status === 'scheduled'
+        ? (a.notifiedAt
+          ? '<span class="notify-mini is-on" title="Уведомлён">✓🔔</span>'
+          : '<span class="notify-mini is-off" title="Не уведомлён">🔔</span>')
+        : '';
+      return `
+        <button type="button" class="cal-row st-${esc(ds)}" data-act="row" data-id="${esc(a.id)}"
+          aria-label="${esc(`${a.time}, ${c ? c.name : 'клиент удалён'}, ${S.DISPLAY_STATUS[ds] || ''}`)}">
+          <span class="cal-row-time"><b>${esc(a.time)}</b><small>${esc(U.fmtDuration(a.durationMin))}</small></span>
+          <span class="cal-row-info">
+            <span class="cal-row-client">${esc(c ? c.name : 'Клиент удалён')}</span>
+            <span class="cal-row-sub">${esc(sub)}</span>
+            <span class="cal-row-price">${esc(U.money(a.price))}</span>
+          </span>
+          <span class="cal-row-side">${statusBadge(ds)}${mini}</span>
+        </button>`;
+    }).join('');
+    return `${head}<div class="cal-rows">${rows}</div>`;
+  }
+
+  // Строка списка: окно с той же карточкой и кнопками, что в виде «День»
+  function openApptSheet(a) {
+    const box = document.createElement('div');
+    box.className = 'appt-sheet';
+    box.innerHTML = cardHTML(a);
+    const modal = MK.ui.openModal({
+      title: `${U.WD_SHORT[U.weekdayIdx(a.date)]}, ${U.fmtDate(a.date)}, ${a.time}`,
+      content: box,
+      className: 'modal-small',
+      dismissible: true,
+      actions: [
+        { label: '📅 ' + MK.calendar.buttonLabel(), cls: 'secondary', onClick: () => { MK.calendar.addToCalendar(a); } },
+        { label: 'Изменить', cls: 'primary', onClick: () => { setTimeout(() => openAppointmentForm({ appt: a }), 0); } },
+      ],
+    });
+    // Любое действие в карточке закрывает окно (экран под ним перерисуется) и выполняется как в виде «День»
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b || !box.contains(b)) return;
+      modal.close();
+      // «В календарь» — синхронно в нажатии (iPhone требует нажатия пользователя); остальное — следующим тактом,
+      // чтобы новое окно открывалось уже после закрытия этого
+      if (b.dataset.act === 'calendar') handleAct(b);
+      else setTimeout(() => handleAct(b), 0);
+    });
+  }
+
+  // Листание: dir = 1 — вперёд, −1 — назад (день / неделя / месяц — по текущему виду)
+  function shift(dir) {
+    if (view.mode === 'day') {
+      view.date = U.addDays(view.date, dir);
+    } else if (view.mode === 'week') {
+      view.date = U.addDays(view.date, 7 * dir); // тот же день недели
+      view.anim = dir > 0 ? 'next' : 'prev';
+    } else {
+      const p = U.parseYMD(view.date);
+      const first = U.toYMD(new Date(p.getFullYear(), p.getMonth() + dir, 1));
+      const today = U.todayYMD();
+      view.date = first.slice(0, 7) === today.slice(0, 7) ? today : first; // 1-е число или сегодня
+      view.anim = dir > 0 ? 'next' : 'prev';
+    }
+    MK.app.rerender();
+  }
+
+  // Свайп влево/вправо по календарю. Вертикальную прокрутку не трогаем (touch-action: pan-y в CSS):
+  // листаем, только если сдвиг по горизонтали ≥ 50px и больше вертикального
+  function bindSwipe(el) {
+    const grid = el.querySelector('.cal-grid');
+    const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    let st = null;
+    const reset = () => { grid.style.transition = ''; grid.style.transform = ''; };
+    el.addEventListener('pointerdown', (e) => {
+      if (MK.ui.topModal() || (e.pointerType === 'mouse' && e.button !== 0)) { st = null; return; }
+      st = { id: e.pointerId, x: e.clientX, y: e.clientY, lock: false };
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      const dx = e.clientX - st.x;
+      const dy = e.clientY - st.y;
+      if (!st.lock) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+          st.lock = true;
+          try { el.setPointerCapture(e.pointerId); } catch (err) { /* не важно */ }
+        } else if (Math.abs(dy) > 10) {
+          st = null; // вертикальная прокрутка
+          return;
+        }
+      }
+      if (st.lock && !reduce) {
+        grid.style.transition = 'none';
+        grid.style.transform = `translateX(${Math.round(dx * 0.5)}px)`;
+      }
+    });
+    const end = (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      const s = st;
+      st = null;
+      if (!s.lock) return;
+      const dx = e.clientX - s.x;
+      const dy = e.clientY - s.y;
+      swipeGuardUntil = Date.now() + 400; // касание после свайпа — не выбор дня
+      if (e.type === 'pointerup' && Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) && !MK.ui.topModal()) {
+        shift(dx < 0 ? 1 : -1);
+      } else {
+        reset();
+      }
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  // ---------- Нажатия на экране (и в окне записи из списка календаря) ----------
+  function handleAct(b) {
+    const id = b.dataset.id;
+    const today = U.todayYMD();
+    switch (b.dataset.act) {
+      case 'prev': shift(-1); break;
+      case 'next': shift(1); break;
+      case 'today': {
+        // Анимация — только если сменилась неделя / месяц
+        const period = (d) => (view.mode === 'week' ? U.weekStart(d) : d.slice(0, 7));
+        if (view.mode !== 'day' && period(view.date) !== period(today)) view.anim = today > view.date ? 'next' : 'prev';
+        view.date = today;
+        MK.app.rerender();
+        break;
+      }
+      case 'mode':
+        if (!MODES.includes(b.dataset.mode)) break;
+        view.mode = b.dataset.mode;
+        try { localStorage.setItem('mk.apptMode', view.mode); } catch (err) { /* не важно */ }
+        MK.app.rerender();
+        break;
+      case 'pick': {
+        if (Date.now() < swipeGuardUntil) break;
+        const d = b.dataset.date;
+        if (!U.isYMD(d) || d === view.date) break;
+        if (view.mode === 'month' && d.slice(0, 7) !== view.date.slice(0, 7)) view.anim = d > view.date ? 'next' : 'prev';
+        view.date = d;
+        MK.app.rerender();
+        break;
+      }
+      case 'row': {
+        const a = S.getAppointment(id);
+        if (a) openApptSheet(a);
+        break;
+      }
+      case 'new': openAppointmentForm({ date: view.date }); break;
+      case 'edit': {
+        const a = S.getAppointment(id);
+        if (a) openAppointmentForm({ appt: a });
+        break;
+      }
+      case 'status': {
+        const st = b.dataset.status;
+        b.disabled = true;
+        S.setStatus(id, st).then(() => {
+          const msg = { done: 'Отмечено: пришёл', noshow: 'Отмечено: не пришёл', cancelled: 'Запись отменена', scheduled: 'Запись снова запланирована' }[st];
+          MK.ui.toast(msg, 'success', 2000);
+        }).catch(MK.reportError);
+        break;
+      }
+      case 'write': {
+        const a = S.getAppointment(id);
+        if (a) M.openWriteSheet(S.getClient(a.clientId), a);
+        break;
+      }
+      case 'notify': {
+        const a = S.getAppointment(id);
+        if (!a) break;
+        b.disabled = true;
+        S.setNotified(id, !a.notifiedAt).then(() => {
+          MK.ui.toast(a.notifiedAt ? 'Отметка «Уведомлён» снята' : 'Отмечено: клиент уведомлён', 'success', 2000);
+        }).catch(MK.reportError);
+        break;
+      }
+      case 'menu': {
+        const a = S.getAppointment(id);
+        if (a) openApptMenu(a);
+        break;
+      }
+      case 'calendar': {
+        // Синхронно в нажатии — иначе iPhone не покажет окно календаря
+        const a = S.getAppointment(id);
+        if (a) MK.calendar.addToCalendar(a);
+        break;
+      }
+      case 'tasks-toggle':
+        view.tasksCollapsed = !view.tasksCollapsed;
+        try { sessionStorage.setItem('mk.tasksCollapsed', view.tasksCollapsed ? '1' : '0'); } catch (err) { /* не важно */ }
+        MK.app.rerender();
+        break;
+      case 'task-done':
+        b.disabled = true;
+        M.markNotified(id);
+        break;
+      case 'task-client':
+        MK.openClientCard(id);
+        break;
+      default: break;
+    }
+  }
+
   // ---------- Отрисовка экрана ----------
+  const NAV_LABELS = {
+    day: ['Предыдущий день', 'Следующий день'],
+    week: ['Предыдущая неделя', 'Следующая неделя'],
+    month: ['Предыдущий месяц', 'Следующий месяц'],
+  };
+
   function render(root) {
     const today = U.todayYMD();
-    const isWeek = view.mode === 'week';
+    const now = new Date();
+    const mode = view.mode;
     let title = '';
     let body = '';
 
-    if (!isWeek) {
+    if (mode === 'day') {
+      // Вид «День» — как раньше
       const list = S.appointmentsOn(view.date);
       title = U.fmtDayTitle(view.date);
       body = summaryHTML(list) + (list.length
-        ? `<div class="appt-list">${list.map((a) => cardHTML(a)).join('')}</div>`
+        ? `<div class="appt-list">${list.map((a) => cardHTML(a, false, now)).join('')}</div>`
         : `<div class="empty">
              <p>На этот день записей нет.</p>
              <button type="button" class="btn btn-primary" data-act="new">+ Записать клиента</button>
            </div>`);
-    } else {
+    } else if (mode === 'week') {
       const ws = U.weekStart(view.date);
-      const we = U.addDays(ws, 6);
-      title = `${U.fmtDate(ws, false)} – ${U.fmtDate(we)}`;
-      let all = [];
-      let days = '';
-      for (let i = 0; i < 7; i++) {
-        const d = U.addDays(ws, i);
-        const list = S.appointmentsOn(d);
-        all = all.concat(list);
-        const active = list.filter((a) => a.status !== 'cancelled' && a.status !== 'noshow');
-        const sum = active.reduce((s, a) => s + (Number(a.price) || 0), 0);
-        days += `
-          <section class="week-day${d === today ? ' is-today' : ''}">
-            <button type="button" class="week-day-head" data-act="day" data-date="${d}">
-              <span>${U.WD_SHORT[i]}, ${esc(U.fmtDate(d))}${d === today ? ' · сегодня' : ''}</span>
-              <span class="muted">${active.length ? `${active.length} · ${esc(U.money(sum))}` : 'нет записей'}</span>
-            </button>
-            ${list.map((a) => cardHTML(a, true)).join('')}
-          </section>`;
-      }
-      body = summaryHTML(all) + `<div class="week">${days}</div>`;
+      title = `${U.fmtDate(ws)} – ${U.fmtDate(U.addDays(ws, 6))}`;
+      body = calendarHTML(false, today, now) + dayListHTML(today, now);
+    } else {
+      const p = U.parseYMD(view.date);
+      title = `${U.MONTHS_NOM[p.getMonth()]} ${p.getFullYear()}`;
+      body = calendarHTML(true, today, now) + dayListHTML(today, now);
     }
+    view.anim = '';
+    const nav = NAV_LABELS[mode];
+    const seg = (m, label) => `<button type="button" class="${mode === m ? 'active' : ''}" data-act="mode" data-mode="${m}" aria-pressed="${mode === m}">${label}</button>`;
 
     root.innerHTML = `
       ${tasksHTML()}
       <section class="toolbar">
         <div class="date-nav">
-          <button type="button" class="icon-btn" data-act="prev" aria-label="${isWeek ? 'Предыдущая неделя' : 'Предыдущий день'}">
+          <button type="button" class="icon-btn" data-act="prev" aria-label="${nav[0]}">
             <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <label class="date-label">
             <span>${esc(title)}</span>
             <input type="date" value="${esc(view.date)}" aria-label="Выбрать дату">
           </label>
-          <button type="button" class="icon-btn" data-act="next" aria-label="${isWeek ? 'Следующая неделя' : 'Следующий день'}">
+          <button type="button" class="icon-btn" data-act="next" aria-label="${nav[1]}">
             <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
         <div class="toolbar-row">
           <button type="button" class="btn btn-sm" data-act="today" ${view.date === today ? 'disabled' : ''}>Сегодня</button>
-          <div class="segmented" role="tablist">
-            <button type="button" class="${!isWeek ? 'active' : ''}" data-act="mode" data-mode="day" aria-pressed="${!isWeek}">День</button>
-            <button type="button" class="${isWeek ? 'active' : ''}" data-act="mode" data-mode="week" aria-pressed="${isWeek}">Неделя</button>
+          <div class="segmented segmented-mode" role="group" aria-label="Вид">
+            ${seg('day', 'День')}${seg('week', 'Неделя')}${seg('month', 'Месяц')}
           </div>
         </div>
       </section>
@@ -241,80 +531,20 @@
       if (U.isYMD(e.target.value)) { view.date = e.target.value; MK.app.rerender(); }
     });
 
+    const cal = root.querySelector('.cal');
+    if (cal) bindSwipe(cal);
+
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
       if (!b || !root.contains(b)) return;
-      const id = b.dataset.id;
-      switch (b.dataset.act) {
-        case 'prev': view.date = U.addDays(view.date, isWeek ? -7 : -1); MK.app.rerender(); break;
-        case 'next': view.date = U.addDays(view.date, isWeek ? 7 : 1); MK.app.rerender(); break;
-        case 'today': view.date = today; MK.app.rerender(); break;
-        case 'mode':
-          view.mode = b.dataset.mode;
-          try { sessionStorage.setItem('mk.apptMode', view.mode); } catch (err) { /* не важно */ }
-          MK.app.rerender();
-          break;
-        case 'day': view.mode = 'day'; view.date = b.dataset.date; MK.app.rerender(); break;
-        case 'new': openAppointmentForm({ date: view.date }); break;
-        case 'edit': {
-          const a = S.getAppointment(id);
-          if (a) openAppointmentForm({ appt: a });
-          break;
-        }
-        case 'status': {
-          const st = b.dataset.status;
-          b.disabled = true;
-          S.setStatus(id, st).then(() => {
-            const msg = { done: 'Отмечено: пришёл', noshow: 'Отмечено: не пришёл', cancelled: 'Запись отменена', scheduled: 'Запись снова запланирована' }[st];
-            MK.ui.toast(msg, 'success', 2000);
-          }).catch(MK.reportError);
-          break;
-        }
-        case 'write': {
-          const a = S.getAppointment(id);
-          if (a) M.openWriteSheet(S.getClient(a.clientId), a);
-          break;
-        }
-        case 'notify': {
-          const a = S.getAppointment(id);
-          if (!a) break;
-          b.disabled = true;
-          S.setNotified(id, !a.notifiedAt).then(() => {
-            MK.ui.toast(a.notifiedAt ? 'Отметка «Уведомлён» снята' : 'Отмечено: клиент уведомлён', 'success', 2000);
-          }).catch(MK.reportError);
-          break;
-        }
-        case 'menu': {
-          const a = S.getAppointment(id);
-          if (a) openApptMenu(a);
-          break;
-        }
-        case 'calendar': {
-          // Синхронно в нажатии — иначе iPhone не покажет окно календаря
-          const a = S.getAppointment(id);
-          if (a) MK.calendar.addToCalendar(a);
-          break;
-        }
-        case 'tasks-toggle':
-          view.tasksCollapsed = !view.tasksCollapsed;
-          try { sessionStorage.setItem('mk.tasksCollapsed', view.tasksCollapsed ? '1' : '0'); } catch (err) { /* не важно */ }
-          MK.app.rerender();
-          break;
-        case 'task-done':
-          b.disabled = true;
-          M.markNotified(id);
-          break;
-        case 'task-client':
-          MK.openClientCard(id);
-          break;
-        default: break;
-      }
+      handleAct(b);
     });
   }
 
   // ======================================================================
   // Форма записи: новая / редактирование / «Записать снова»
-  // opts: { appt } | { clientId, serviceId, date }
+  // opts: { appt } | { clientId, services, serviceId, date }
+  //   services — строки услуг (например, последнего визита для «Записать снова»), serviceId — одна услуга
   // ======================================================================
   function openAppointmentForm(opts = {}) {
     const editing = !!opts.appt;
@@ -323,12 +553,20 @@
     const masters = S.activeMasters();
     const multi = masters.length > 1;
 
-    // Услуги для выбора: активные + архивная, если она уже стоит в редактируемой записи
-    const services = S.activeServices();
-    if (editing && a.serviceId && !services.some((s) => s.id === a.serviceId)) {
-      const old = S.getService(a.serviceId);
-      if (old) services.push(old);
-    }
+    // Услуги записи в момент открытия формы (у старой записи — построенные из serviceId)
+    const origLines = editing ? S.apptServices(a).map((l) => ({ ...l })) : [];
+    // Чипы услуг: активные + услуги редактируемой записи, которых среди активных нет (архивные или удалённые) —
+    // они показываются с пометкой и не теряются при сохранении
+    const services = S.activeServices().map((s) => ({
+      id: s.id, name: s.name, price: Number(s.price) || 0, durationMin: Number(s.durationMin) || 0, mark: '',
+    }));
+    origLines.forEach((l) => {
+      if (services.some((s) => s.id === l.serviceId)) return;
+      services.push({
+        id: l.serviceId, name: S.lineName(l), price: l.price, durationMin: l.durationMin,
+        mark: S.getService(l.serviceId) ? ' (архив)' : ' (удалена)',
+      });
+    });
     const masterChoices = [...masters];
     if (editing && a.masterId && multi && !masterChoices.some((m) => m.id === a.masterId)) {
       const old = S.getMaster(a.masterId);
@@ -344,7 +582,8 @@
       newIg: '',
       newTg: '',
       notifiedAt: a.notifiedAt || null,
-      serviceId: a.serviceId || null,
+      // Выбранные услуги в порядке выбора: [{ serviceId, name, price, durationMin }]
+      services: origLines.map((l) => ({ ...l })),
       masterId: a.masterId || (masters[0] ? masters[0].id : null),
       date: a.date || opts.date || today,
       time: a.time || '',
@@ -355,17 +594,46 @@
     };
     if (f.clientId && !S.getClient(f.clientId)) f.clientId = null;
 
-    function applyService(id) {
-      const s = S.getService(id);
-      if (!s) return;
-      f.serviceId = s.id;
-      f.price = s.price;
-      f.durationMin = s.durationMin;
+    // Строка для выбранной услуги: если услуга была в редактируемой записи — прежняя строка (с её ценой),
+    // иначе — название, цена и длительность из списка услуг
+    function lineFor(id) {
+      const orig = origLines.find((l) => l.serviceId === id);
+      if (orig) return { ...orig };
+      const s = services.find((x) => x.id === id);
+      return s ? { serviceId: s.id, name: s.name, price: s.price, durationMin: s.durationMin } : null;
     }
+    // Услуги прошлой записи (или одна услуга по id), которые сейчас можно выбрать, — по ценам из списка услуг
+    function linesFromPrevious(lines, oneId) {
+      const ids = (lines && lines.length ? lines.map((l) => l.serviceId) : [oneId]).filter(Boolean);
+      const out = [];
+      ids.forEach((id) => {
+        if (out.some((l) => l.serviceId === id)) return;
+        const l = lineFor(id);
+        if (l) out.push(l);
+      });
+      return out;
+    }
+
+    /*
+     * Итоговые цена и длительность записи. Правило простое и предсказуемое:
+     *  - итог = сумма строк услуг;
+     *  - итог можно поправить вручную (поля «Итоговая цена» и «Длительность»), правка держится,
+     *    пока не изменится список услуг;
+     *  - добавили или убрали услугу — итоговые цена и длительность пересчитываются заново
+     *    (ручная правка итога сбрасывается);
+     *  - поправили цену строки — пересчитывается итоговая цена (длительность не меняется).
+     */
+    function recalcTotals({ price = true, duration = true } = {}) {
+      const t = S.sumServiceLines(f.services);
+      if (price) f.price = t.price;
+      // Без услуг длительность оставляем прежней — по ней считаются свободные окошки
+      if (duration && t.durationMin > 0) f.durationMin = t.durationMin;
+    }
+
     if (!editing) {
-      const want = opts.serviceId || null;
-      if (want && services.some((s) => s.id === want)) applyService(want);
-      else if (services.length === 1) applyService(services[0].id);
+      f.services = linesFromPrevious(opts.services, opts.serviceId);
+      if (!f.services.length && services.length === 1) f.services = [lineFor(services[0].id)];
+      if (f.services.length) recalcTotals();
     }
     if (f.durationMin == null) f.durationMin = 60;
     if (f.price == null) f.price = 0;
@@ -380,8 +648,15 @@
         <div data-part="client"></div>
       </section>
       <section class="form-section">
-        <div class="section-label">Услуга</div>
+        <div class="section-label">Услуги</div>
         <div class="chips" data-part="services"></div>
+        <div class="svc-lines" data-part="svc-lines"></div>
+        <div class="row-2">
+          <label class="field"><span class="field-label">Итоговая цена, ${esc(MK.DEFAULTS.currency)}</span>
+            <input class="input" type="number" name="price" inputmode="numeric" min="0" step="50"></label>
+          <label class="field"><span class="field-label">Длительность, мин</span>
+            <input class="input" type="number" name="duration" inputmode="numeric" min="5" step="5"></label>
+        </div>
       </section>
       ${multi ? `<section class="form-section">
         <div class="section-label">Мастер</div>
@@ -398,14 +673,6 @@
         <div class="slots" data-part="slots"></div>
       </section>
       <div class="warning" data-part="warning" hidden></div>
-      <section class="form-section">
-        <div class="row-2">
-          <label class="field"><span class="field-label">Цена, ${esc(MK.DEFAULTS.currency)}</span>
-            <input class="input" type="number" name="price" inputmode="numeric" min="0" step="50"></label>
-          <label class="field"><span class="field-label">Длительность, мин</span>
-            <input class="input" type="number" name="duration" inputmode="numeric" min="5" step="5"></label>
-        </div>
-      </section>
       ${editing ? `<section class="form-section">
         <div class="section-label">Статус</div>
         <div class="segmented segmented-wrap" data-part="status">
@@ -495,17 +762,58 @@
     }
 
     // ----- Услуги и мастера -----
+    // Чипы — мультивыбор: касание добавляет услугу в конец списка или убирает её
     function renderServices() {
       const box = part('services');
       if (!services.length) {
         box.innerHTML = '<p class="muted small">Нет активных услуг. Добавьте их во вкладке «Настройки».</p>';
+      } else {
+        box.innerHTML = services.map((s) => {
+          const on = f.services.some((l) => l.serviceId === s.id);
+          return `
+          <button type="button" class="chip${on ? ' active' : ''}" data-act="service" data-id="${esc(s.id)}" aria-pressed="${on}">
+            <span>${on ? '✓ ' : ''}${esc(s.name)}${esc(s.mark)}</span>
+            <small>${esc(U.money(s.price))} · ${esc(s.durationMin)} мин</small>
+          </button>`;
+        }).join('');
+      }
+      renderLines();
+    }
+    // Список выбранных услуг: у каждой своя цена (можно поправить) и длительность; ниже — «Итого»
+    function renderLines() {
+      const box = part('svc-lines');
+      if (!f.services.length) {
+        box.innerHTML = services.length ? '<p class="muted small">Выберите одну или несколько услуг.</p>' : '';
+        renderTotal();
         return;
       }
-      box.innerHTML = services.map((s) => `
-        <button type="button" class="chip${f.serviceId === s.id ? ' active' : ''}" data-act="service" data-id="${esc(s.id)}">
-          <span>${esc(s.name)}${s.active === false ? ' (архив)' : ''}</span>
-          <small>${esc(U.money(s.price))} · ${esc(s.durationMin)} мин</small>
-        </button>`).join('');
+      box.innerHTML = f.services.map((l, i) => `
+        <div class="svc-line">
+          <div class="svc-line-name"><b>${esc(S.lineName(l))}</b><small>${esc(l.durationMin)} мин</small></div>
+          <label class="svc-line-price">
+            <input class="input" type="number" inputmode="numeric" min="0" step="50" data-line="${i}" value="${esc(l.price)}" aria-label="Цена: ${esc(S.lineName(l))}">
+            <span>${esc(MK.DEFAULTS.currency)}</span>
+          </label>
+          <button type="button" class="icon-btn" data-act="svc-remove" data-i="${i}" aria-label="Убрать услугу ${esc(S.lineName(l))}">✕</button>
+        </div>`).join('') + '<div class="svc-total" data-part="svc-total"></div>';
+      renderTotal();
+    }
+    // «Итого» показывает итог записи (то, что будет сохранено); если его правили вручную — и сумму по услугам
+    function renderTotal() {
+      const box = part('svc-total');
+      if (!box) return;
+      const t = S.sumServiceLines(f.services);
+      const manual = t.price !== Number(f.price) || (t.durationMin !== Number(f.durationMin));
+      box.innerHTML = `<span>Итого: <b>${esc(U.money(f.price))} · ${esc(f.durationMin)} мин</b></span>` +
+        (manual ? `<small>изменено вручную; по услугам ${esc(U.money(t.price))} · ${esc(t.durationMin)} мин</small>` : '');
+    }
+    // Список услуг изменился: пересчитать итог, перерисовать, подобрать время под новую длительность
+    function servicesChanged() {
+      recalcTotals();
+      inp('price').value = f.price;
+      inp('duration').value = f.durationMin;
+      renderServices();
+      refreshTime(true);
     }
     function renderMasters() {
       const box = part('masters');
@@ -538,8 +846,8 @@
       if (ov.length) {
         const items = ov.map((o) => {
           const c = S.getClient(o.clientId);
-          const s = S.getService(o.serviceId);
-          return `${o.time} — ${c ? c.name : 'клиент'}${s ? ' (' + s.name + ')' : ''}`;
+          const names = S.serviceNames(o, ' + ', '');
+          return `${o.time} — ${c ? c.name : 'клиент'}${names ? ' (' + names + ')' : ''}`;
         });
         parts.push(`<b>Пересечение по времени:</b> ${esc(items.join('; '))}.`);
       }
@@ -590,15 +898,13 @@
         case 'pick-client': {
           f.clientId = b.dataset.id;
           f.newClient = false;
-          // Для новой записи без выбранной услуги подставляем последнюю услугу клиента
-          if (!editing && !f.serviceId) {
-            const last = S.clientStats(f.clientId).lastServiceId;
-            if (last && services.some((s) => s.id === last)) {
-              applyService(last);
-              inp('price').value = f.price;
-              inp('duration').value = f.durationMin;
-              renderServices();
-              refreshTime(true);
+          // Для новой записи без выбранных услуг подставляем услуги последнего визита клиента
+          if (!editing && !f.services.length) {
+            const st = S.clientStats(f.clientId);
+            const lines = linesFromPrevious(st.lastServices, st.lastServiceId);
+            if (lines.length) {
+              f.services = lines;
+              servicesChanged();
             }
           }
           renderClient();
@@ -626,13 +932,23 @@
           f.newClient = false;
           renderClient();
           break;
-        case 'service':
-          applyService(b.dataset.id);
-          inp('price').value = f.price;
-          inp('duration').value = f.durationMin;
-          renderServices();
-          refreshTime(true);
+        case 'service': {
+          const sid = b.dataset.id;
+          const i = f.services.findIndex((l) => l.serviceId === sid);
+          if (i >= 0) f.services.splice(i, 1);
+          else {
+            const l = lineFor(sid);
+            if (l) f.services.push(l);
+          }
+          servicesChanged();
           break;
+        }
+        case 'svc-remove': {
+          const i = Number(b.dataset.i);
+          if (i >= 0 && i < f.services.length) f.services.splice(i, 1);
+          servicesChanged();
+          break;
+        }
         case 'master':
           f.masterId = b.dataset.id;
           renderMasters();
@@ -665,7 +981,8 @@
           MK.calendar.addToCalendar({
             ...a,
             clientId: f.clientId || a.clientId,
-            serviceId: f.serviceId,
+            services: f.services.map((l) => ({ ...l })),
+            serviceId: f.services.length ? f.services[0].serviceId : (a.serviceId || ''),
             masterId: f.masterId || null,
             date: inp('date').value,
             time,
@@ -693,7 +1010,23 @@
     });
     inp('duration').addEventListener('input', () => {
       const v = U.toInt(inp('duration').value, 0);
-      if (v > 0) { f.durationMin = v; renderSlots(); updateWarning(); }
+      if (v > 0) { f.durationMin = v; renderSlots(); updateWarning(); renderTotal(); }
+    });
+    // Ручная правка итоговой цены
+    inp('price').addEventListener('input', () => {
+      f.price = Math.max(0, U.toInt(inp('price').value, 0));
+      renderTotal();
+    });
+    // Цена строки услуги: пересчитываем итоговую цену (без перерисовки списка — чтобы не сбить ввод)
+    part('svc-lines').addEventListener('input', (e) => {
+      const el = e.target.closest('input[data-line]');
+      if (!el) return;
+      const l = f.services[Number(el.dataset.line)];
+      if (!l) return;
+      l.price = Math.max(0, U.toInt(el.value, 0));
+      recalcTotals({ duration: false });
+      inp('price').value = f.price;
+      renderTotal();
     });
 
     // ----- Сохранение -----
@@ -708,8 +1041,8 @@
         MK.ui.toast('Выберите клиента из списка или нажмите «Новый клиент».', 'error');
         return false;
       }
-      if (!f.serviceId) {
-        MK.ui.toast('Выберите услугу.', 'error');
+      if (!f.services.length) {
+        MK.ui.toast('Выберите хотя бы одну услугу.', 'error');
         return false;
       }
       if (!U.isYMD(f.date)) {
@@ -720,10 +1053,7 @@
         MK.ui.toast('Укажите время.', 'error');
         return false;
       }
-      if (f.durationMin <= 0) {
-        const s = S.getService(f.serviceId);
-        f.durationMin = s ? s.durationMin : 60;
-      }
+      if (f.durationMin <= 0) f.durationMin = S.sumServiceLines(f.services).durationMin || 60;
 
       let clientId = f.clientId;
       if (!clientId) {
@@ -772,7 +1102,8 @@
       const saved = await S.saveAppointment({
         id: f.id || undefined,
         clientId,
-        serviceId: f.serviceId,
+        services: f.services.map((l) => ({ ...l })),
+        serviceId: f.services[0].serviceId, // для совместимости: id первой услуги
         masterId: f.masterId || null,
         date: f.date,
         time: f.time,

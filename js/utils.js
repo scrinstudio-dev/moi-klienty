@@ -99,6 +99,14 @@
     const d = new Date();
     return d.getHours() * 60 + d.getMinutes();
   }
+  // Длительность: «45 мин», «2 ч», «1 ч 30 мин»
+  function fmtDuration(min) {
+    const m = Math.max(0, Math.round(Number(min) || 0));
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    if (!h) return `${r} мин`;
+    return r ? `${h} ч ${r} мин` : `${h} ч`;
+  }
   // Имя файла: ГГГГ-ММ-ДД-ЧЧММ
   function fileStamp(d = new Date()) {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
@@ -415,7 +423,7 @@
     pad, esc, uid, nowISO,
     MONTHS_GEN, MONTHS_NOM, MONTHS_SHORT, WD_SHORT, WD_FULL,
     toYMD, parseYMD, isYMD, todayYMD, addDays, daysBetween, weekdayIdx, weekStart,
-    fmtDate, fmtDateNum, fmtDayTitle, fmtDateTime, timeToMin, minToTime, nowMinutes, fileStamp,
+    fmtDate, fmtDateNum, fmtDayTitle, fmtDateTime, timeToMin, minToTime, nowMinutes, fmtDuration, fileStamp,
     num, money, compactNum, pct, plural, toInt,
     normalizePhone, isPhoneComplete, phoneDigits, formatPhone,
     looksLikeLink, parseInstagram, normalizeInstagram, isInstagramValid,

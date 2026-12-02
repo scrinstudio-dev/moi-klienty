@@ -7,7 +7,7 @@
  *
  * Данные клиентов здесь не хранятся и никуда не отправляются — только файлы программы.
  */
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE_PREFIX = 'moi-klienty-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 

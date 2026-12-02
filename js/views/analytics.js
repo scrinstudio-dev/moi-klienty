@@ -90,17 +90,23 @@
       if (a.status === 'done' || a.status === 'scheduled') byWeekday[U.weekdayIdx(a.date)]++;
     });
 
-    // Популярные услуги (по визитам «Пришёл»)
+    // Популярные услуги (по визитам «Пришёл»). Каждая услуга записи считается отдельно:
+    // запись «Стрижка + Укладка» добавляет по визиту и стрижке, и укладке.
+    // Выручка по услуге — её доля итоговой цены записи (S.revenueShares): цена строки, а если итог
+    // правили вручную — итог делится пропорционально ценам строк. Сумма по услугам = выручке записи.
     const bySvc = new Map();
     done.forEach((a) => {
-      const r = bySvc.get(a.serviceId) || { count: 0, sum: 0 };
-      r.count++;
-      r.sum += Number(a.price) || 0;
-      bySvc.set(a.serviceId, r);
+      S.revenueShares(a).forEach((sh) => {
+        const key = sh.serviceId || `name:${sh.name}`;
+        const r = bySvc.get(key) || { id: sh.serviceId, snap: sh.name, count: 0, sum: 0 };
+        r.count++;
+        r.sum += sh.amount;
+        bySvc.set(key, r);
+      });
     });
-    const services = [...bySvc.entries()]
-      .map(([id, r]) => ({ name: (S.getService(id) || { name: 'Удалённая услуга' }).name, ...r }))
-      .sort((a, b) => b.count - a.count)
+    const services = [...bySvc.values()]
+      .map((r) => ({ name: (S.getService(r.id) || {}).name || r.snap || 'Удалённая услуга', count: r.count, sum: r.sum }))
+      .sort((a, b) => b.count - a.count || b.sum - a.sum)
       .slice(0, 8);
 
     // Топ-10 клиентов по выручке в периоде
